@@ -1,16 +1,22 @@
 from __future__ import annotations
 
+import base64
+import hashlib
+import hmac
 import os
-from datetime import date, datetime
+import secrets
+from datetime import date, datetime, timedelta
 from typing import Generator
 
-from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import Date, DateTime, Float, ForeignKey, Integer, String, create_engine, select, inspect, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship, sessionmaker
 
 DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./roadmarking.db")
+APP_SECRET_KEY = os.getenv("APP_SECRET_KEY", "")
+TOKEN_HOURS = int(os.getenv("TOKEN_HOURS", "12"))
 connect_args = {"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {}
 engine = create_engine(DATABASE_URL, connect_args=connect_args, pool_pre_ping=True)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
@@ -18,10 +24,20 @@ SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
 class Base(DeclarativeBase):
     pass
 
+class User(Base):
+    __tablename__ = "users"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    username: Mapped[str] = mapped_column(String(80), unique=True, index=True)
+    display_name: Mapped[str] = mapped_column(String(120))
+    password_hash: Mapped[str] = mapped_column(String(300))
+    role: Mapped[str] = mapped_column(String(20), default="operator")
+    active: Mapped[bool] = mapped_column(default=True)
+
 class Report(Base):
     __tablename__ = "reports"
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     client_id: Mapped[str | None] = mapped_column(String(80), unique=True, nullable=True, index=True)
+    owner_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
     report_date: Mapped[date] = mapped_column(Date, index=True)
     region: Mapped[str] = mapped_column(String(100))
     operator: Mapped[str] = mapped_column(String(120))
@@ -51,11 +67,12 @@ class ReportItem(Base):
     report: Mapped[Report] = relationship(back_populates="items")
 
 Base.metadata.create_all(bind=engine)
-# Add the nullable sync identifier to databases created by an earlier version.
-if "client_id" not in {column["name"] for column in inspect(engine).get_columns("reports")}:
-    with engine.begin() as connection:
-        connection.execute(text("ALTER TABLE reports ADD COLUMN client_id VARCHAR(80)"))
 with engine.begin() as connection:
+    columns = {column["name"] for column in inspect(engine).get_columns("reports")}
+    if "client_id" not in columns:
+        connection.execute(text("ALTER TABLE reports ADD COLUMN client_id VARCHAR(80)"))
+    if "owner_user_id" not in columns:
+        connection.execute(text("ALTER TABLE reports ADD COLUMN owner_user_id INTEGER"))
     connection.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_reports_client_id ON reports (client_id)"))
 
 class ItemInput(BaseModel):
@@ -76,6 +93,22 @@ class ReportInput(BaseModel):
     yellow_opening: float = Field(default=0, ge=0)
     yellow_received: float = Field(default=0, ge=0)
     items: list[ItemInput] = Field(min_length=1)
+
+class LoginInput(BaseModel):
+    username: str = Field(min_length=1, max_length=80)
+    password: str = Field(min_length=8, max_length=200)
+
+class OperatorInput(BaseModel):
+    username: str = Field(min_length=3, max_length=80, pattern=r"^[a-zA-Z0-9_.-]+$")
+    display_name: str = Field(min_length=1, max_length=120)
+    password: str = Field(min_length=10, max_length=200)
+
+class UserOutput(BaseModel):
+    id: int
+    username: str
+    display_name: str
+    role: str
+    active: bool
 
 class ItemOutput(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -106,13 +139,13 @@ class ReportOutput(BaseModel):
     created_at: datetime
     items: list[ItemOutput]
 
-app = FastAPI(title="Roadmarking API", version="0.2.0")
+app = FastAPI(title="Roadmarking API", version="0.3.0")
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=os.getenv("CORS_ORIGINS", "*").split(","),
+    allow_origins=[x.strip() for x in os.getenv("CORS_ORIGINS", "").split(",") if x.strip()],
     allow_credentials=False,
     allow_methods=["GET", "POST"],
-    allow_headers=["*"],
+    allow_headers=["Authorization", "Content-Type"],
 )
 
 def get_db() -> Generator[Session, None, None]:
@@ -122,49 +155,150 @@ def get_db() -> Generator[Session, None, None]:
     finally:
         db.close()
 
+def hash_password(password: str) -> str:
+    salt = secrets.token_bytes(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, 310000)
+    return "pbkdf2_sha256$310000$" + base64.urlsafe_b64encode(salt).decode() + "$" + base64.urlsafe_b64encode(digest).decode()
+
+def verify_password(password: str, stored: str) -> bool:
+    try:
+        algorithm, rounds, salt_text, digest_text = stored.split("$", 3)
+        if algorithm != "pbkdf2_sha256":
+            return False
+        salt = base64.urlsafe_b64decode(salt_text.encode())
+        expected = base64.urlsafe_b64decode(digest_text.encode())
+        actual = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, int(rounds))
+        return hmac.compare_digest(actual, expected)
+    except (ValueError, TypeError):
+        return False
+
+def make_token(user: User) -> str:
+    if not APP_SECRET_KEY:
+        raise HTTPException(status_code=503, detail="سرور هنوز کلید امنیتی را تنظیم نکرده است")
+    expiry = int((datetime.utcnow() + timedelta(hours=TOKEN_HOURS)).timestamp())
+    payload = f"{user.id}:{expiry}"
+    signature = hmac.new(APP_SECRET_KEY.encode(), payload.encode(), hashlib.sha256).hexdigest()
+    return base64.urlsafe_b64encode(f"{payload}:{signature}".encode()).decode().rstrip("=")
+
+def get_current_user(authorization: str | None = Header(default=None), db: Session = Depends(get_db)) -> User:
+    if not APP_SECRET_KEY:
+        raise HTTPException(status_code=503, detail="تنظیمات امنیتی سرور کامل نیست")
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="ابتدا وارد سامانه شوید")
+    try:
+        raw = authorization[7:]
+        decoded = base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4)).decode()
+        user_id_text, expiry_text, signature = decoded.split(":", 2)
+        payload = f"{user_id_text}:{expiry_text}"
+        expected = hmac.new(APP_SECRET_KEY.encode(), payload.encode(), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(signature, expected) or int(expiry_text) < int(datetime.utcnow().timestamp()):
+            raise ValueError("invalid token")
+        user = db.get(User, int(user_id_text))
+        if user is None or not user.active:
+            raise ValueError("inactive user")
+        return user
+    except (ValueError, TypeError, UnicodeDecodeError):
+        raise HTTPException(status_code=401, detail="نشست معتبر نیست؛ دوباره وارد شوید")
+
+def require_admin(user: User = Depends(get_current_user)) -> User:
+    if user.role != "admin":
+        raise HTTPException(status_code=403, detail="این عملیات فقط برای مدیر مجاز است")
+    return user
+
+def bootstrap_admin(db: Session) -> None:
+    username = os.getenv("ADMIN_USERNAME", "").strip()
+    password = os.getenv("ADMIN_PASSWORD", "")
+    display_name = os.getenv("ADMIN_DISPLAY_NAME", "مدیر سامانه").strip()
+    if not username or not password:
+        return
+    existing = db.scalar(select(User).where(User.username == username))
+    if existing is None:
+        db.add(User(username=username, display_name=display_name, password_hash=hash_password(password), role="admin", active=True))
+        db.commit()
+
+with SessionLocal() as db:
+    bootstrap_admin(db)
+
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok", "service": "roadmarking-api"}
 
+@app.post("/api/auth/login")
+def login(payload: LoginInput, db: Session = Depends(get_db)) -> dict:
+    user = db.scalar(select(User).where(User.username == payload.username.strip()))
+    if user is None or not user.active or not verify_password(payload.password, user.password_hash):
+        raise HTTPException(status_code=401, detail="نام کاربری یا رمز عبور اشتباه است")
+    return {"access_token": make_token(user), "token_type": "bearer", "expires_in": TOKEN_HOURS * 3600, "user": UserOutput.model_validate(user).model_dump()}
+
+@app.get("/api/auth/me", response_model=UserOutput)
+def who_am_i(user: User = Depends(get_current_user)) -> User:
+    return user
+
+@app.get("/api/admin/operators", response_model=list[UserOutput])
+def list_operators(_: User = Depends(require_admin), db: Session = Depends(get_db)) -> list[User]:
+    return list(db.scalars(select(User).where(User.role == "operator").order_by(User.username)))
+
+@app.post("/api/admin/operators", response_model=UserOutput, status_code=201)
+def create_operator(payload: OperatorInput, _: User = Depends(require_admin), db: Session = Depends(get_db)) -> User:
+    if db.scalar(select(User).where(User.username == payload.username.strip())):
+        raise HTTPException(status_code=409, detail="این نام کاربری قبلاً ثبت شده است")
+    user = User(username=payload.username.strip(), display_name=payload.display_name.strip(), password_hash=hash_password(payload.password), role="operator", active=True)
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+    return user
+
+@app.post("/api/admin/operators/{user_id}/deactivate", response_model=UserOutput)
+def deactivate_operator(user_id: int, _: User = Depends(require_admin), db: Session = Depends(get_db)) -> User:
+    user = db.get(User, user_id)
+    if user is None or user.role != "operator":
+        raise HTTPException(status_code=404, detail="اپراتور پیدا نشد")
+    user.active = False
+    db.commit()
+    db.refresh(user)
+    return user
+
 @app.post("/api/reports", response_model=ReportOutput, status_code=201)
-def create_report(payload: ReportInput, db: Session = Depends(get_db)) -> Report:
+def create_report(payload: ReportInput, user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> Report:
     if payload.client_id:
         existing = db.scalar(select(Report).where(Report.client_id == payload.client_id))
         if existing is not None:
+            if user.role != "admin" and existing.owner_user_id != user.id:
+                raise HTTPException(status_code=409, detail="شناسه گزارش تکراری است")
             return existing
     white_total = sum(item.length_m * item.white_rate_per_meter for item in payload.items)
     yellow_total = sum(item.length_m * item.yellow_rate_per_meter for item in payload.items)
     report = Report(
-        client_id=payload.client_id,
+        client_id=payload.client_id, owner_user_id=user.id,
         report_date=payload.report_date, region=payload.region.strip(),
-        operator=payload.operator.strip(), assistant_operator=payload.assistant_operator.strip(),
+        operator=user.display_name, assistant_operator=payload.assistant_operator.strip(),
         white_opening=payload.white_opening, white_received=payload.white_received,
         white_consumed=white_total, white_balance=payload.white_opening + payload.white_received - white_total,
         yellow_opening=payload.yellow_opening, yellow_received=payload.yellow_received,
         yellow_consumed=yellow_total, yellow_balance=payload.yellow_opening + payload.yellow_received - yellow_total,
     )
-    report.items = [
-        ReportItem(
-            address=item.address.strip(), marking_type=item.marking_type.strip(),
-            length_m=item.length_m, white_rate_per_meter=item.white_rate_per_meter,
-            yellow_rate_per_meter=item.yellow_rate_per_meter,
-            white_consumption=item.length_m * item.white_rate_per_meter,
-            yellow_consumption=item.length_m * item.yellow_rate_per_meter,
-        ) for item in payload.items
-    ]
+    report.items = [ReportItem(
+        address=item.address.strip(), marking_type=item.marking_type.strip(),
+        length_m=item.length_m, white_rate_per_meter=item.white_rate_per_meter,
+        yellow_rate_per_meter=item.yellow_rate_per_meter,
+        white_consumption=item.length_m * item.white_rate_per_meter,
+        yellow_consumption=item.length_m * item.yellow_rate_per_meter,
+    ) for item in payload.items]
     db.add(report)
     db.commit()
     db.refresh(report)
     return report
 
 @app.get("/api/reports", response_model=list[ReportOutput])
-def list_reports(limit: int = Query(default=100, ge=1, le=500), offset: int = Query(default=0, ge=0), db: Session = Depends(get_db)) -> list[Report]:
+def list_reports(limit: int = Query(default=100, ge=1, le=500), offset: int = Query(default=0, ge=0), user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> list[Report]:
     statement = select(Report).order_by(Report.report_date.desc(), Report.id.desc())
+    if user.role != "admin":
+        statement = statement.where(Report.owner_user_id == user.id)
     return list(db.scalars(statement.offset(offset).limit(limit)).unique())
 
 @app.get("/api/reports/{report_id}", response_model=ReportOutput)
-def get_report(report_id: int, db: Session = Depends(get_db)) -> Report:
+def get_report(report_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> Report:
     report = db.get(Report, report_id)
-    if report is None:
+    if report is None or (user.role != "admin" and report.owner_user_id != user.id):
         raise HTTPException(status_code=404, detail="گزارش پیدا نشد")
     return report
