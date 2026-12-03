@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#174a3a">
+  <title>سامانه مدیریت خط‌کشی معابر</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="topbar"><div><h1>سامانه مدیریت خط‌کشی معابر</h1><p>ثبت عملیات و مدیریت مصرف رنگ</p></div><span class="badge">نسخه اولیه</span></header>
+<main class="container">
+<section class="panel">
+  <div class="section-title"><h2>ثبت گزارش روزانه</h2><span id="status" role="status"></span></div>
+  <form id="report-form">
+    <div class="grid four">
+      <label>تاریخ گزارش<input id="report-date" type="date" required></label>
+      <label>شماره منطقه<input id="region" required placeholder="مثلاً ۳"></label>
+      <label>نام اپراتور<input id="operator" required></label>
+      <label>نام کمک‌اپراتور<input id="assistant"></label>
+    </div>
+    <h3>موجودی و دریافتی رنگ</h3>
+    <div class="grid four">
+      <label>موجودی اولیه سفید<input id="white-opening" type="number" min="0" step="0.01" value="0"></label>
+      <label>دریافتی سفید<input id="white-received" type="number" min="0" step="0.01" value="0"></label>
+      <label>موجودی اولیه زرد<input id="yellow-opening" type="number" min="0" step="0.01" value="0"></label>
+      <label>دریافتی زرد<input id="yellow-received" type="number" min="0" step="0.01" value="0"></label>
+    </div>
+    <div class="section-title rows-heading"><h3>ردیف‌های عملیات</h3><button type="button" class="button secondary" id="add-row">＋ افزودن ردیف</button></div>
+    <div id="rows"></div>
+    <div class="totals">
+      <div>مصرف سفید<strong id="white-total">۰</strong></div><div>مانده سفید<strong id="white-balance">۰</strong></div>
+      <div>مصرف زرد<strong id="yellow-total">۰</strong></div><div>مانده زرد<strong id="yellow-balance">۰</strong></div>
+    </div>
+    <p class="hint">نرخ مصرف هر متر را مطابق مقدار واقعی کار وارد کنید؛ سامانه ضریب مصرف را حدس نمی‌زند.</p>
+    <button class="button primary" type="submit">ثبت گزارش</button>
+  </form>
+</section>
+<section class="panel"><div class="section-title"><h2>گزارش‌های ثبت‌شده</h2><button class="button secondary" id="refresh" type="button">به‌روزرسانی</button></div><div id="reports" class="reports"><p class="muted">در حال دریافت گزارش‌ها...</p></div></section>
+</main>
+<template id="row-template"><div class="operation-row">
+<label class="wide">آدرس محل<input class="address" required placeholder="آدرس یا محدوده اجرای کار"></label>
+<label>نوع خط‌کشی<input class="marking-type" required placeholder="مثلاً ممتد"></label>
+<label>متراژ (متر)<input class="length" type="number" min="0" step="0.01" value="0" required></label>
+<label>مصرف سفید/متر<input class="white-rate" type="number" min="0" step="0.001" value="0"></label>
+<label>مصرف زرد/متر<input class="yellow-rate" type="number" min="0" step="0.001" value="0"></label>
+<button type="button" class="remove-row">حذف</button></div></template>
+<script src="app.js"></script>
+</body></html>
