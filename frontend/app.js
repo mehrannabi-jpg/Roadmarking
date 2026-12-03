@@ -1,4 +1,6 @@
 const STORAGE_KEY = "roadmarking.reports.v1";
+const TOKEN_KEY = "roadmarking.session.token";
+const USER_KEY = "roadmarking.session.user";
 const form = document.getElementById("report-form");
 const rows = document.getElementById("rows");
 const template = document.getElementById("row-template");
@@ -9,7 +11,64 @@ const fa = value => new Intl.NumberFormat("fa-IR", { maximumFractionDigits: 2 })
 const localDate = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
 const readReports = () => { try { const data = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]"); return Array.isArray(data) ? data : []; } catch { return []; } };
 const saveReports = reports => localStorage.setItem(STORAGE_KEY, JSON.stringify(reports));
+const token = () => sessionStorage.getItem(TOKEN_KEY) || "";
+const currentUser = () => { try { return JSON.parse(sessionStorage.getItem(USER_KEY) || "null"); } catch { return null; } };
+const authHeaders = extra => ({ ...(extra || {}), ...(token() ? { Authorization: "Bearer " + token() } : {}) });
 
+function updateAuthView() {
+  const user = currentUser();
+  document.getElementById("login-panel").hidden = !!user || !API_BASE;
+  document.getElementById("session-panel").hidden = !user;
+  document.getElementById("app-panels").hidden = false;
+  document.getElementById("session-name").textContent = user ? user.display_name + " (" + (user.role === "admin" ? "مدیر" : "اپراتور") + ")" : "حالت آفلاین";
+  document.getElementById("admin-panel").hidden = !user || user.role !== "admin";
+  const operatorInput = document.getElementById("operator");
+  if (user) { operatorInput.value = user.display_name; operatorInput.readOnly = true; }
+  else operatorInput.readOnly = false;
+  updateSyncStatus();
+}
+async function login(event) {
+  event.preventDefault();
+  if (!API_BASE) { document.getElementById("login-message").textContent = "نشانی سرور هنوز تنظیم نشده است."; return; }
+  const message = document.getElementById("login-message");
+  message.textContent = "در حال بررسی...";
+  try {
+    const response = await fetch(API_BASE + "/api/auth/login", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: document.getElementById("login-username").value.trim(), password: document.getElementById("login-password").value })
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.detail || "ورود انجام نشد");
+    sessionStorage.setItem(TOKEN_KEY, data.access_token);
+    sessionStorage.setItem(USER_KEY, JSON.stringify(data.user));
+    document.getElementById("login-form").reset();
+    message.textContent = "";
+    updateAuthView();
+    await loadReports();
+  } catch (error) { message.textContent = error.message || "ارتباط با سرور برقرار نشد."; }
+}
+function logout() {
+  sessionStorage.removeItem(TOKEN_KEY); sessionStorage.removeItem(USER_KEY);
+  updateAuthView(); renderReports(readReports()); statusEl.textContent = "از حساب خارج شدید؛ ثبت آفلاین همچنان فعال است.";
+}
+async function createOperator(event) {
+  event.preventDefault();
+  const message = document.getElementById("operator-message");
+  try {
+    const response = await fetch(API_BASE + "/api/admin/operators", {
+      method: "POST", headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        username: document.getElementById("new-username").value.trim(),
+        display_name: document.getElementById("new-display-name").value.trim(),
+        password: document.getElementById("new-password").value
+      })
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.detail || "ساخت حساب انجام نشد");
+    message.textContent = "حساب اپراتور ساخته شد: " + data.display_name;
+    document.getElementById("operator-form").reset();
+  } catch (error) { message.textContent = error.message || "خطا در ساخت حساب"; }
+}
 function addRow() {
   const fragment = template.content.cloneNode(true);
   fragment.querySelector(".remove-row").addEventListener("click", event => { event.currentTarget.closest(".operation-row").remove(); updateTotals(); });
@@ -45,8 +104,7 @@ function showDetails(report) {
     "\nزرد (موجودی/دریافتی/مصرف/مانده): " + [report.yellow_opening, report.yellow_received, report.yellow_consumed, report.yellow_balance].map(fa).join(" / ") + "\n\nردیف‌ها:\n" + lines);
 }
 function renderReports(reports, remoteReports = []) {
-  const target = document.getElementById("reports");
-  target.replaceChildren();
+  const target = document.getElementById("reports"); target.replaceChildren();
   const all = [...remoteReports, ...reports];
   if (!all.length) { target.innerHTML = '<p class="muted">هنوز گزارشی ثبت نشده است.</p>'; return; }
   all.sort((a, b) => b.report_date.localeCompare(a.report_date) || String(b.id).localeCompare(String(a.id))).forEach(report => {
@@ -60,30 +118,29 @@ function renderReports(reports, remoteReports = []) {
   });
 }
 async function loadReports() {
-  const local = readReports();
-  let remote = [];
-  if (API_BASE && navigator.onLine) {
+  const local = readReports(); let remote = [];
+  if (API_BASE && navigator.onLine && token()) {
     try {
-      const response = await fetch(API_BASE + "/api/reports");
-      if (!response.ok) throw new Error("server");
+      const response = await fetch(API_BASE + "/api/reports", { headers: authHeaders() });
+      if (response.status === 401) { logout(); throw new Error("نشست پایان یافته؛ دوباره وارد شوید."); }
+      if (!response.ok) throw new Error("دریافت گزارش‌ها ناموفق بود");
       remote = await response.json();
-    } catch { statusEl.textContent = "اتصال به سرور برقرار نشد؛ گزارش‌های این دستگاه نمایش داده می‌شوند."; }
+    } catch (error) { statusEl.textContent = error.message || "گزارش‌های سرور دریافت نشدند."; }
   }
-  renderReports(local, remote);
-  updateSyncStatus();
+  renderReports(local, remote); updateSyncStatus();
 }
 function updateSyncStatus() {
   const pending = readReports().filter(report => !report.synced).length;
   const syncButton = document.getElementById("sync");
-  if (syncButton) syncButton.disabled = !API_BASE || !navigator.onLine || pending === 0;
-  if (!API_BASE) statusEl.textContent = "گزارش‌ها فعلاً روی همین گوشی ذخیره می‌شوند؛ نشانی سرور هنوز تنظیم نشده است.";
+  if (syncButton) syncButton.disabled = !API_BASE || !navigator.onLine || !token() || pending === 0;
+  if (!API_BASE) statusEl.textContent = "حالت آفلاین: گزارش‌ها فقط روی همین گوشی ذخیره می‌شوند.";
+  else if (!token()) statusEl.textContent = "برای همگام‌سازی و دیدن گزارش‌های مرکزی وارد حساب شوید؛ ثبت آفلاین فعال است.";
   else if (pending) statusEl.textContent = fa(pending) + " گزارش در انتظار همگام‌سازی است.";
 }
 async function syncReports() {
-  if (!API_BASE) { statusEl.textContent = "نشانی سرور هنوز تنظیم نشده است."; return; }
+  if (!API_BASE || !token()) { statusEl.textContent = "برای همگام‌سازی ابتدا وارد حساب شوید."; return; }
   if (!navigator.onLine) { statusEl.textContent = "برای همگام‌سازی، اینترنت گوشی را وصل کنید."; return; }
-  const reports = readReports();
-  let synced = 0;
+  const reports = readReports(); let synced = 0;
   for (const report of reports) {
     if (report.synced) continue;
     const clientId = report.client_id || ("local-" + report.id);
@@ -91,27 +148,25 @@ async function syncReports() {
       client_id: clientId, report_date: report.report_date, region: report.region, operator: report.operator,
       assistant_operator: report.assistant_operator || "", white_opening: report.white_opening, white_received: report.white_received,
       yellow_opening: report.yellow_opening, yellow_received: report.yellow_received,
-      items: report.items.map(({ address, marking_type, length_m, white_rate_per_meter, yellow_rate_per_meter }) =>
-        ({ address, marking_type, length_m, white_rate_per_meter, yellow_rate_per_meter }))
+      items: report.items.map(({ address, marking_type, length_m, white_rate_per_meter, yellow_rate_per_meter }) => ({ address, marking_type, length_m, white_rate_per_meter, yellow_rate_per_meter }))
     };
     try {
       const response = await fetch(API_BASE + "/api/reports", {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload)
+        method: "POST", headers: authHeaders({ "Content-Type": "application/json" }), body: JSON.stringify(payload)
       });
+      if (response.status === 401) { logout(); throw new Error("نشست پایان یافته؛ دوباره وارد شوید."); }
       if (!response.ok) throw new Error("sync failed");
       const saved = await response.json();
       report.synced = true; report.server_id = saved.id; report.client_id = clientId;
-      synced++;
-      saveReports(reports);
-    } catch {
-      statusEl.textContent = "همگام‌سازی کامل نشد؛ اطلاعات روی گوشی محفوظ است. بعداً دوباره تلاش کنید.";
-      break;
-    }
+      synced++; saveReports(reports);
+    } catch (error) { statusEl.textContent = error.message || "همگام‌سازی کامل نشد؛ اطلاعات روی گوشی محفوظ است."; break; }
   }
   if (synced) statusEl.textContent = fa(synced) + " گزارش با موفقیت به سرور ارسال شد.";
-  updateSyncStatus();
-  await loadReports();
+  updateSyncStatus(); await loadReports();
 }
+document.getElementById("login-form").addEventListener("submit", login);
+document.getElementById("logout").addEventListener("click", logout);
+document.getElementById("operator-form").addEventListener("submit", createOperator);
 form.addEventListener("input", updateTotals);
 document.getElementById("add-row").addEventListener("click", addRow);
 document.getElementById("refresh").addEventListener("click", loadReports);
@@ -124,12 +179,12 @@ form.addEventListener("submit", event => {
   if (!items.length || items.some(item => !item.address || !item.marking_type)) { statusEl.textContent = "حداقل یک ردیف کامل وارد کنید."; return; }
   const totals = calculate(items), whiteOpening = number("#white-opening"), whiteReceived = number("#white-received");
   const yellowOpening = number("#yellow-opening"), yellowReceived = number("#yellow-received");
-  const reports = readReports(), id = Date.now();
+  const reports = readReports(), id = Date.now(), user = currentUser();
   const report = {
     id, client_id: "local-" + id, synced: false,
     report_date: document.getElementById("report-date").value,
     region: document.getElementById("region").value.trim(),
-    operator: document.getElementById("operator").value.trim(),
+    operator: user ? user.display_name : document.getElementById("operator").value.trim(),
     assistant_operator: document.getElementById("assistant").value.trim(),
     white_opening: whiteOpening, white_received: whiteReceived,
     white_consumed: totals.white_consumed, white_balance: whiteOpening + whiteReceived - totals.white_consumed,
@@ -139,10 +194,10 @@ form.addEventListener("submit", event => {
   };
   try {
     reports.push(report); saveReports(reports);
-    statusEl.textContent = API_BASE ? "گزارش روی گوشی ذخیره شد؛ برای ارسال به سرور دکمه همگام‌سازی را بزنید." : "گزارش در همین گوشی ذخیره شد؛ اتصال سرور در مرحله بعد تنظیم می‌شود.";
+    statusEl.textContent = "گزارش روی این گوشی ذخیره شد؛ برای انتقال به پایگاه مرکزی وارد حساب شوید و همگام‌سازی کنید.";
     form.reset(); document.getElementById("report-date").value = localDate();
     rows.replaceChildren(); addRow(); loadReports(); updateTotals();
   } catch { statusEl.textContent = "فضای ذخیره‌سازی دستگاه کافی نیست؛ از اطلاعات نسخه پشتیبان تهیه کنید."; }
 });
 document.getElementById("report-date").value = localDate();
-addRow(); loadReports();
+addRow(); updateAuthView(); loadReports();
