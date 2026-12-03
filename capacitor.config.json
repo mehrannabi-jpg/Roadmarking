@@ -1,0 +1,6 @@
+{
+  "appId": "ir.roadmarking.app",
+  "appName": "سامانه خط‌کشی معابر",
+  "webDir": "frontend",
+  "bundledWebRuntime": false
+}
