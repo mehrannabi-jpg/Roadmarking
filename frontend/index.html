@@ -9,8 +9,32 @@
   <link rel="manifest" href="manifest.webmanifest">
 </head>
 <body>
-<header class="topbar"><div><h1>سامانه مدیریت خط‌کشی معابر</h1><p>ثبت عملیات و مدیریت مصرف رنگ</p></div><span class="badge">ثبت آفلاین + همگام‌سازی</span></header>
+<header class="topbar"><div><h1>سامانه مدیریت خط‌کشی معابر</h1><p>ثبت عملیات و مدیریت مصرف رنگ</p></div><span class="badge">ثبت آفلاین + همگام‌سازی امن</span></header>
 <main class="container">
+<section class="panel" id="login-panel">
+  <h2>ورود به سامانه مرکزی</h2>
+  <p class="hint">برای مشاهده گزارش‌های مرکزی و همگام‌سازی، با حساب کاربری خود وارد شوید. ثبت آفلاین بدون ورود نیز فعال است.</p>
+  <form id="login-form" class="grid login-grid">
+    <label>نام کاربری<input id="login-username" autocomplete="username" required></label>
+    <label>رمز عبور<input id="login-password" type="password" autocomplete="current-password" required></label>
+    <button class="button primary" type="submit">ورود</button>
+  </form>
+  <p id="login-message" role="status"></p>
+</section>
+<section class="panel session-panel" id="session-panel" hidden>
+  <div class="section-title"><strong id="session-name"></strong><button class="button secondary" id="logout" type="button">خروج از حساب</button></div>
+</section>
+<section class="panel" id="admin-panel" hidden>
+  <h2>مدیریت اپراتورها</h2>
+  <form id="operator-form" class="grid four">
+    <label>نام کاربری<input id="new-username" required minlength="3" autocomplete="off"></label>
+    <label>نام و نام خانوادگی<input id="new-display-name" required></label>
+    <label>رمز موقت (حداقل ۱۰ نویسه)<input id="new-password" type="password" required minlength="10" autocomplete="new-password"></label>
+    <button class="button primary" type="submit">ساخت حساب اپراتور</button>
+  </form>
+  <p id="operator-message" role="status"></p>
+</section>
+<div id="app-panels">
 <section class="panel">
   <div class="section-title"><h2>ثبت گزارش روزانه</h2><span id="status" role="status"></span></div>
   <form id="report-form">
@@ -38,6 +62,7 @@
   </form>
 </section>
 <section class="panel"><div class="section-title"><h2>گزارش‌های ثبت‌شده</h2><div><button class="button secondary" id="refresh" type="button">به‌روزرسانی</button> <button class="button primary" id="sync" type="button" disabled>همگام‌سازی با سرور</button></div></div><div id="reports" class="reports"><p class="muted">گزارش‌های ذخیره‌شده در این دستگاه</p></div></section>
+</div>
 </main>
 <template id="row-template"><div class="operation-row">
 <label class="wide">آدرس محل<input class="address" required placeholder="آدرس یا محدوده اجرای کار"></label>
