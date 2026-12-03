@@ -1,10 +1,13 @@
-const API_BASE_URL = window.ROADMARKING_API_URL || "http://127.0.0.1:8000";
+const STORAGE_KEY = "roadmarking.reports.v1";
 const form = document.getElementById("report-form");
 const rows = document.getElementById("rows");
 const template = document.getElementById("row-template");
 const statusEl = document.getElementById("status");
 const number = (selector, root = document) => Number(root.querySelector(selector)?.value || 0);
 const fa = value => new Intl.NumberFormat("fa-IR", { maximumFractionDigits: 2 }).format(value);
+const localDate = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
+const readReports = () => { try { const data = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]"); return Array.isArray(data) ? data : []; } catch { return []; } };
+const saveReports = reports => localStorage.setItem(STORAGE_KEY, JSON.stringify(reports));
 
 function addRow() {
   const fragment = template.content.cloneNode(true);
@@ -21,57 +24,75 @@ function collectRows() {
     yellow_rate_per_meter: number(".yellow-rate", row)
   }));
 }
-function updateTotals() {
-  const items = collectRows();
-  const white = items.reduce((sum, item) => sum + item.length_m * item.white_rate_per_meter, 0);
-  const yellow = items.reduce((sum, item) => sum + item.length_m * item.yellow_rate_per_meter, 0);
-  document.getElementById("white-total").textContent = fa(white);
-  document.getElementById("yellow-total").textContent = fa(yellow);
-  document.getElementById("white-balance").textContent = fa(number("#white-opening") + number("#white-received") - white);
-  document.getElementById("yellow-balance").textContent = fa(number("#yellow-opening") + number("#yellow-received") - yellow);
+function calculate(items) {
+  return {
+    white_consumed: items.reduce((s, x) => s + x.length_m * x.white_rate_per_meter, 0),
+    yellow_consumed: items.reduce((s, x) => s + x.length_m * x.yellow_rate_per_meter, 0)
+  };
 }
-async function loadReports() {
-  const target = document.getElementById("reports");
-  try {
-    const response = await fetch(`${API_BASE_URL}/api/reports`);
-    if (!response.ok) throw new Error("دریافت گزارش‌ها ناموفق بود");
-    const reports = await response.json(); target.replaceChildren();
-    if (!reports.length) { target.innerHTML = '<p class="muted">هنوز گزارشی ثبت نشده است.</p>'; return; }
-    reports.forEach(report => {
-      const card = document.createElement("div"); card.className = "report-card";
-      const info = document.createElement("div"); const title = document.createElement("strong");
-      title.textContent = `گزارش منطقه ${report.region} ـ ${report.report_date}`;
-      const detail = document.createElement("p");
-      detail.textContent = `اپراتور: ${report.operator} | ردیف‌ها: ${report.items.length} | مانده سفید: ${fa(report.white_balance)} | مانده زرد: ${fa(report.yellow_balance)}`;
-      info.append(title, detail); const button = document.createElement("button"); button.textContent = "جزئیات";
-      button.addEventListener("click", () => showDetails(report)); card.append(info, button); target.append(card);
-    });
-  } catch { target.innerHTML = '<p class="muted">ارتباط با API برقرار نشد. ابتدا سرور backend را اجرا کنید.</p>'; }
+function updateTotals() {
+  const items = collectRows(), totals = calculate(items);
+  document.getElementById("white-total").textContent = fa(totals.white_consumed);
+  document.getElementById("yellow-total").textContent = fa(totals.yellow_consumed);
+  document.getElementById("white-balance").textContent = fa(number("#white-opening") + number("#white-received") - totals.white_consumed);
+  document.getElementById("yellow-balance").textContent = fa(number("#yellow-opening") + number("#yellow-received") - totals.yellow_consumed);
 }
 function showDetails(report) {
-  const lines = report.items.map((item, index) => `${index + 1}) ${item.address} ـ ${item.marking_type} ـ ${fa(item.length_m)} متر`).join("\\n");
-  alert(`تاریخ: ${report.report_date}\\nمنطقه: ${report.region}\\nاپراتور: ${report.operator}\\nکمک‌اپراتور: ${report.assistant_operator || "—"}\\n\\nسفید (موجودی/دریافتی/مصرف/مانده): ${fa(report.white_opening)} / ${fa(report.white_received)} / ${fa(report.white_consumed)} / ${fa(report.white_balance)}\\nزرد (موجودی/دریافتی/مصرف/مانده): ${fa(report.yellow_opening)} / ${fa(report.yellow_received)} / ${fa(report.yellow_consumed)} / ${fa(report.yellow_balance)}\\n\\nردیف‌ها:\\n${lines}`);
+  const lines = report.items.map((item, i) => `${i + 1}) ${item.address} ـ ${item.marking_type} ـ ${fa(item.length_m)} متر ـ مصرف سفید: ${fa(item.white_consumption)} ـ مصرف زرد: ${fa(item.yellow_consumption)}`).join("\\n");
+  alert(`تاریخ: ${report.report_date}
+منطقه: ${report.region}
+اپراتور: ${report.operator}
+کمک‌اپراتور: ${report.assistant_operator || "—"}
+
+سفید (موجودی/دریافتی/مصرف/مانده): ${fa(report.white_opening)} / ${fa(report.white_received)} / ${fa(report.white_consumed)} / ${fa(report.white_balance)}
+زرد (موجودی/دریافتی/مصرف/مانده): ${fa(report.yellow_opening)} / ${fa(report.yellow_received)} / ${fa(report.yellow_consumed)} / ${fa(report.yellow_balance)}
+
+ردیف‌ها:
+${lines}`);
+}
+function loadReports() {
+  const target = document.getElementById("reports"), reports = readReports();
+  target.replaceChildren();
+  if (!reports.length) { target.innerHTML = '<p class="muted">هنوز گزارشی در این دستگاه ثبت نشده است.</p>'; return; }
+  reports.sort((a, b) => b.report_date.localeCompare(a.report_date) || b.id - a.id).forEach(report => {
+    const card = document.createElement("div"); card.className = "report-card";
+    const info = document.createElement("div"), title = document.createElement("strong"), detail = document.createElement("p");
+    title.textContent = `گزارش منطقه ${report.region} ـ ${report.report_date}`;
+    detail.textContent = `اپراتور: ${report.operator} | ردیف‌ها: ${report.items.length} | مانده سفید: ${fa(report.white_balance)} | مانده زرد: ${fa(report.yellow_balance)}`;
+    info.append(title, detail);
+    const button = document.createElement("button"); button.textContent = "جزئیات"; button.addEventListener("click", () => showDetails(report));
+    card.append(info, button); target.append(card);
+  });
 }
 form.addEventListener("input", updateTotals);
 document.getElementById("add-row").addEventListener("click", addRow);
 document.getElementById("refresh").addEventListener("click", loadReports);
-form.addEventListener("submit", async event => {
-  event.preventDefault(); statusEl.textContent = "در حال ثبت...";
-  const payload = {
-    report_date: document.getElementById("report-date").value,
+form.addEventListener("submit", event => {
+  event.preventDefault();
+  const items = collectRows();
+  if (!items.length || items.some(item => !item.address || !item.marking_type)) { statusEl.textContent = "حداقل یک ردیف کامل وارد کنید."; return; }
+  const totals = calculate(items), whiteOpening = number("#white-opening"), whiteReceived = number("#white-received");
+  const yellowOpening = number("#yellow-opening"), yellowReceived = number("#yellow-received");
+  const reports = readReports();
+  const report = {
+    id: Date.now(), report_date: document.getElementById("report-date").value,
     region: document.getElementById("region").value.trim(),
     operator: document.getElementById("operator").value.trim(),
     assistant_operator: document.getElementById("assistant").value.trim(),
-    white_opening: number("#white-opening"), white_received: number("#white-received"),
-    yellow_opening: number("#yellow-opening"), yellow_received: number("#yellow-received"),
-    items: collectRows()
+    white_opening: whiteOpening, white_received: whiteReceived,
+    white_consumed: totals.white_consumed, white_balance: whiteOpening + whiteReceived - totals.white_consumed,
+    yellow_opening: yellowOpening, yellow_received: yellowReceived,
+    yellow_consumed: totals.yellow_consumed, yellow_balance: yellowOpening + yellowReceived - totals.yellow_consumed,
+    items: items.map(item => ({ ...item, white_consumption: item.length_m * item.white_rate_per_meter, yellow_consumption: item.length_m * item.yellow_rate_per_meter }))
   };
-  if (!payload.items.length || payload.items.some(item => !item.address || !item.marking_type)) { statusEl.textContent = "حداقل یک ردیف کامل وارد کنید."; return; }
   try {
-    const response = await fetch(`${API_BASE_URL}/api/reports`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
-    const result = await response.json(); if (!response.ok) throw new Error(result.detail || "ثبت گزارش انجام نشد");
-    statusEl.textContent = `گزارش شماره ${fa(result.id)} ثبت شد.`; form.reset(); rows.replaceChildren(); addRow(); updateTotals(); await loadReports();
-  } catch (error) { statusEl.textContent = error.message || "خطا در ارتباط با سرور"; }
+    reports.push(report); saveReports(reports);
+    statusEl.textContent = `گزارش شماره ${fa(report.id)} در همین دستگاه ذخیره شد.`;
+    form.reset(); document.getElementById("report-date").value = localDate();
+    rows.replaceChildren(); addRow(); loadReports(); updateTotals();
+  } catch {
+    statusEl.textContent = "فضای ذخیره‌سازی دستگاه کافی نیست؛ از اطلاعات نسخه پشتیبان تهیه کنید.";
+  }
 });
-document.getElementById("report-date").value = new Date().toISOString().slice(0, 10);
+document.getElementById("report-date").value = localDate();
 addRow(); loadReports();
