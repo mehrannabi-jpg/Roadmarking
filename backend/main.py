@@ -7,7 +7,7 @@ from typing import Generator
 from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import Date, DateTime, Float, ForeignKey, Integer, String, create_engine, select
+from sqlalchemy import Date, DateTime, Float, ForeignKey, Integer, String, create_engine, select, inspect, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship, sessionmaker
 
 DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./roadmarking.db")
@@ -21,6 +21,7 @@ class Base(DeclarativeBase):
 class Report(Base):
     __tablename__ = "reports"
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    client_id: Mapped[str | None] = mapped_column(String(80), unique=True, nullable=True, index=True)
     report_date: Mapped[date] = mapped_column(Date, index=True)
     region: Mapped[str] = mapped_column(String(100))
     operator: Mapped[str] = mapped_column(String(120))
@@ -50,6 +51,12 @@ class ReportItem(Base):
     report: Mapped[Report] = relationship(back_populates="items")
 
 Base.metadata.create_all(bind=engine)
+# Add the nullable sync identifier to databases created by an earlier version.
+if "client_id" not in {column["name"] for column in inspect(engine).get_columns("reports")}:
+    with engine.begin() as connection:
+        connection.execute(text("ALTER TABLE reports ADD COLUMN client_id VARCHAR(80)"))
+with engine.begin() as connection:
+    connection.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_reports_client_id ON reports (client_id)"))
 
 class ItemInput(BaseModel):
     address: str = Field(min_length=1, max_length=300)
@@ -59,6 +66,7 @@ class ItemInput(BaseModel):
     yellow_rate_per_meter: float = Field(default=0, ge=0)
 
 class ReportInput(BaseModel):
+    client_id: str | None = Field(default=None, max_length=80)
     report_date: date
     region: str = Field(min_length=1, max_length=100)
     operator: str = Field(min_length=1, max_length=120)
@@ -69,9 +77,14 @@ class ReportInput(BaseModel):
     yellow_received: float = Field(default=0, ge=0)
     items: list[ItemInput] = Field(min_length=1)
 
-class ItemOutput(ItemInput):
+class ItemOutput(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int
+    address: str
+    marking_type: str
+    length_m: float
+    white_rate_per_meter: float
+    yellow_rate_per_meter: float
     white_consumption: float
     yellow_consumption: float
 
@@ -93,7 +106,7 @@ class ReportOutput(BaseModel):
     created_at: datetime
     items: list[ItemOutput]
 
-app = FastAPI(title="Roadmarking API", version="0.1.0")
+app = FastAPI(title="Roadmarking API", version="0.2.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=os.getenv("CORS_ORIGINS", "*").split(","),
@@ -115,9 +128,14 @@ def health() -> dict[str, str]:
 
 @app.post("/api/reports", response_model=ReportOutput, status_code=201)
 def create_report(payload: ReportInput, db: Session = Depends(get_db)) -> Report:
+    if payload.client_id:
+        existing = db.scalar(select(Report).where(Report.client_id == payload.client_id))
+        if existing is not None:
+            return existing
     white_total = sum(item.length_m * item.white_rate_per_meter for item in payload.items)
     yellow_total = sum(item.length_m * item.yellow_rate_per_meter for item in payload.items)
     report = Report(
+        client_id=payload.client_id,
         report_date=payload.report_date, region=payload.region.strip(),
         operator=payload.operator.strip(), assistant_operator=payload.assistant_operator.strip(),
         white_opening=payload.white_opening, white_received=payload.white_received,
