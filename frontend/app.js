@@ -88,15 +88,13 @@ function collectRows() {
     filled_parts: number(".filled-parts", row),
     empty_parts: number(".empty-parts", row),
     fill_ratio: (number(".filled-parts", row) + number(".empty-parts", row)) > 0 ? number(".filled-parts", row) / (number(".filled-parts", row) + number(".empty-parts", row)) : 0,
-    effective_length_m: number(".length", row) * ((number(".filled-parts", row) + number(".empty-parts", row)) > 0 ? number(".filled-parts", row) / (number(".filled-parts", row) + number(".empty-parts", row)) : 0),
-    white_rate_per_meter: number(".white-rate", row),
-    yellow_rate_per_meter: number(".yellow-rate", row)
+    effective_length_m: number(".length", row) * ((number(".filled-parts", row) + number(".empty-parts", row)) > 0 ? number(".filled-parts", row) / (number(".filled-parts", row) + number(".empty-parts", row)) : 0)
   }));
 }
-function calculate(items) {
+function calculate() {
   return {
-    white_consumed: items.reduce((s, x) => s + (x.effective_length_m ?? x.length_m) * x.white_rate_per_meter, 0),
-    yellow_consumed: items.reduce((s, x) => s + (x.effective_length_m ?? x.length_m) * x.yellow_rate_per_meter, 0)
+    white_consumed: number("#white-consumed"),
+    yellow_consumed: number("#yellow-consumed")
   };
 }
 function updateOpeningBalances() {
@@ -107,7 +105,7 @@ function updateOpeningBalances() {
 }
 function updateTotals() {
   updateOpeningBalances();
-  const items = collectRows(), totals = calculate(items);
+  const totals = calculate();
   document.getElementById("white-total").textContent = fa(totals.white_consumed);
   document.getElementById("yellow-total").textContent = fa(totals.yellow_consumed);
   document.getElementById("white-balance").textContent = fa(number("#white-opening") + number("#white-received") - totals.white_consumed);
@@ -164,9 +162,9 @@ async function syncReports() {
     const clientId = report.client_id || ("local-" + report.id);
     const payload = {
       client_id: clientId, report_date: report.report_date, region: report.region, operator: report.operator,
-      assistant_operator: report.assistant_operator || "", white_opening: report.white_opening, white_received: report.white_received,
-      yellow_opening: report.yellow_opening, yellow_received: report.yellow_received,
-      items: report.items.map(({ address, marking_type, length_m, filled_parts, empty_parts, white_rate_per_meter, yellow_rate_per_meter }) => ({ address, marking_type, length_m, filled_parts, empty_parts, white_rate_per_meter, yellow_rate_per_meter }))
+      assistant_operator: report.assistant_operator || "", white_received: report.white_received,
+      yellow_received: report.yellow_received, white_consumed: report.white_consumed, yellow_consumed: report.yellow_consumed,
+      items: report.items.map(({ address, marking_type, length_m, filled_parts, empty_parts }) => ({ address, marking_type, length_m, filled_parts, empty_parts }))
     };
     try {
       const response = await fetch(API_BASE + "/api/reports", {
@@ -188,6 +186,8 @@ document.getElementById("operator-form").addEventListener("submit", createOperat
 form.addEventListener("input", updateTotals);
 document.getElementById("white-received").addEventListener("input", updateTotals);
 document.getElementById("yellow-received").addEventListener("input", updateTotals);
+document.getElementById("white-consumed").addEventListener("input", updateTotals);
+document.getElementById("yellow-consumed").addEventListener("input", updateTotals);
 document.getElementById("add-row").addEventListener("click", addRow);
 document.getElementById("refresh").addEventListener("click", loadReports);
 document.getElementById("sync").addEventListener("click", syncReports);
@@ -197,7 +197,7 @@ form.addEventListener("submit", event => {
   event.preventDefault();
   const items = collectRows();
   if (!items.length || items.some(item => !item.address || !item.marking_type)) { statusEl.textContent = "حداقل یک ردیف کامل وارد کنید."; return; }
-  const totals = calculate(items), whiteOpening = number("#white-opening"), whiteReceived = number("#white-received");
+  const totals = calculate(), whiteOpening = number("#white-opening"), whiteReceived = number("#white-received");
   const yellowOpening = number("#yellow-opening"), yellowReceived = number("#yellow-received");
   const reports = readReports(), id = Date.now(), user = currentUser();
   const report = {
@@ -211,7 +211,7 @@ form.addEventListener("submit", event => {
     white_consumed: totals.white_consumed, white_balance: whiteOpening + whiteReceived - totals.white_consumed,
     yellow_opening: yellowOpening, yellow_received: yellowReceived,
     yellow_consumed: totals.yellow_consumed, yellow_balance: yellowOpening + yellowReceived - totals.yellow_consumed,
-    items: items.map(item => ({ ...item, white_consumption: item.effective_length_m * item.white_rate_per_meter, yellow_consumption: item.effective_length_m * item.yellow_rate_per_meter }))
+    items: items.map(item => ({ ...item, white_rate_per_meter: 0, yellow_rate_per_meter: 0, white_consumption: 0, yellow_consumption: 0 }))
   };
   try {
     reports.push(report); saveReports(reports);
