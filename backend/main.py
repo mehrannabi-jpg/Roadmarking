@@ -308,8 +308,11 @@ def deactivate_operator(user_id: int, _: User = Depends(require_admin), db: Sess
     return user
 
 @app.get("/api/inventory/current")
-def current_inventory(_: User = Depends(get_current_user), db: Session = Depends(get_db)) -> dict:
-    latest = db.scalar(select(Report).order_by(Report.created_at.desc(), Report.id.desc()).limit(1))
+def current_inventory(device_name: str = Query(default=""), _: User = Depends(get_current_user), db: Session = Depends(get_db)) -> dict:
+    statement = select(Report).order_by(Report.created_at.desc(), Report.id.desc())
+    if device_name.strip():
+        statement = statement.where(Report.device_name == device_name.strip())
+    latest = db.scalar(statement.limit(1))
     if latest is None:
         return {"white_balance": 0.0, "yellow_balance": 0.0, "created_at": None}
     return {
@@ -327,8 +330,8 @@ def create_report(payload: ReportInput, user: User = Depends(get_current_user), 
             if user.role != "admin" and existing.owner_user_id != user.id:
                 raise HTTPException(status_code=409, detail="شناسه گزارش تکراری است")
             return existing
-    # Inventory opening is always the previous saved report's balance, never a client-entered value.
-    previous = db.scalar(select(Report).order_by(Report.created_at.desc(), Report.id.desc()).limit(1))
+    # Each device has its own independent opening inventory.
+    previous = db.scalar(select(Report).where(Report.device_name == payload.device_name.strip()).order_by(Report.created_at.desc(), Report.id.desc()).limit(1))
     white_opening = previous.white_balance if previous else 0.0
     yellow_opening = previous.yellow_balance if previous else 0.0
     if any((item.filled_parts + item.empty_parts) <= 0 for item in payload.items):
@@ -346,7 +349,7 @@ def create_report(payload: ReportInput, user: User = Depends(get_current_user), 
     report = Report(
         client_id=payload.client_id, owner_user_id=user.id,
         report_date=payload.report_date, region=payload.region.strip(),
-        device_name=payload.device_name.strip(), operator=user.display_name, assistant_operator=payload.assistant_operator.strip(),
+        device_name=payload.device_name.strip(), operator=payload.operator.strip(), assistant_operator=payload.assistant_operator.strip(),
         supervisor_name=user.display_name,
         white_opening=white_opening, white_received=payload.white_received,
         white_consumed=white_total, white_balance=white_opening + payload.white_received - white_total,
