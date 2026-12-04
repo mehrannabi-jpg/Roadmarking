@@ -84,17 +84,28 @@ function collectRows() {
     address: row.querySelector(".address").value.trim(),
     marking_type: row.querySelector(".marking-type").value.trim(),
     length_m: number(".length", row),
+    filled_parts: number(".filled-parts", row),
+    empty_parts: number(".empty-parts", row),
+    fill_ratio: (number(".filled-parts", row) + number(".empty-parts", row)) > 0 ? number(".filled-parts", row) / (number(".filled-parts", row) + number(".empty-parts", row)) : 0,
+    effective_length_m: number(".length", row) * ((number(".filled-parts", row) + number(".empty-parts", row)) > 0 ? number(".filled-parts", row) / (number(".filled-parts", row) + number(".empty-parts", row)) : 0),
     white_rate_per_meter: number(".white-rate", row),
     yellow_rate_per_meter: number(".yellow-rate", row)
   }));
 }
 function calculate(items) {
   return {
-    white_consumed: items.reduce((s, x) => s + x.length_m * x.white_rate_per_meter, 0),
-    yellow_consumed: items.reduce((s, x) => s + x.length_m * x.yellow_rate_per_meter, 0)
+    white_consumed: items.reduce((s, x) => s + (x.effective_length_m ?? x.length_m) * x.white_rate_per_meter, 0),
+    yellow_consumed: items.reduce((s, x) => s + (x.effective_length_m ?? x.length_m) * x.yellow_rate_per_meter, 0)
   };
 }
+function updateOpeningBalances() {
+  const reports = readReports().sort((a, b) => b.report_date.localeCompare(a.report_date) || Number(b.id) - Number(a.id));
+  const latest = reports[0];
+  document.getElementById("white-opening").value = latest ? Number(latest.white_balance || 0) : 0;
+  document.getElementById("yellow-opening").value = latest ? Number(latest.yellow_balance || 0) : 0;
+}
 function updateTotals() {
+  updateOpeningBalances();
   const items = collectRows(), totals = calculate(items);
   document.getElementById("white-total").textContent = fa(totals.white_consumed);
   document.getElementById("yellow-total").textContent = fa(totals.yellow_consumed);
@@ -152,7 +163,7 @@ async function syncReports() {
       client_id: clientId, report_date: report.report_date, region: report.region, operator: report.operator,
       assistant_operator: report.assistant_operator || "", white_opening: report.white_opening, white_received: report.white_received,
       yellow_opening: report.yellow_opening, yellow_received: report.yellow_received,
-      items: report.items.map(({ address, marking_type, length_m, white_rate_per_meter, yellow_rate_per_meter }) => ({ address, marking_type, length_m, white_rate_per_meter, yellow_rate_per_meter }))
+      items: report.items.map(({ address, marking_type, length_m, filled_parts, empty_parts, white_rate_per_meter, yellow_rate_per_meter }) => ({ address, marking_type, length_m, filled_parts, empty_parts, white_rate_per_meter, yellow_rate_per_meter }))
     };
     try {
       const response = await fetch(API_BASE + "/api/reports", {
@@ -172,6 +183,8 @@ document.getElementById("login-form").addEventListener("submit", login);
 document.getElementById("logout").addEventListener("click", logout);
 document.getElementById("operator-form").addEventListener("submit", createOperator);
 form.addEventListener("input", updateTotals);
+document.getElementById("white-received").addEventListener("input", updateTotals);
+document.getElementById("yellow-received").addEventListener("input", updateTotals);
 document.getElementById("add-row").addEventListener("click", addRow);
 document.getElementById("refresh").addEventListener("click", loadReports);
 document.getElementById("sync").addEventListener("click", syncReports);
@@ -195,13 +208,13 @@ form.addEventListener("submit", event => {
     white_consumed: totals.white_consumed, white_balance: whiteOpening + whiteReceived - totals.white_consumed,
     yellow_opening: yellowOpening, yellow_received: yellowReceived,
     yellow_consumed: totals.yellow_consumed, yellow_balance: yellowOpening + yellowReceived - totals.yellow_consumed,
-    items: items.map(item => ({ ...item, white_consumption: item.length_m * item.white_rate_per_meter, yellow_consumption: item.length_m * item.yellow_rate_per_meter }))
+    items: items.map(item => ({ ...item, white_consumption: item.effective_length_m * item.white_rate_per_meter, yellow_consumption: item.effective_length_m * item.yellow_rate_per_meter }))
   };
   try {
     reports.push(report); saveReports(reports);
     statusEl.textContent = "گزارش روی این گوشی ذخیره شد؛ برای انتقال به پایگاه مرکزی وارد حساب شوید و همگام‌سازی کنید.";
     form.reset(); document.getElementById("report-date").value = localDate();
-    rows.replaceChildren(); addRow(); updateAuthView(); loadReports(); updateTotals();
+    rows.replaceChildren(); addRow(); updateAuthView(); loadReports(); updateOpeningBalances(); updateTotals();
   } catch { statusEl.textContent = "فضای ذخیره‌سازی دستگاه کافی نیست؛ از اطلاعات نسخه پشتیبان تهیه کنید."; }
 });
 document.getElementById("report-date").value = localDate();
