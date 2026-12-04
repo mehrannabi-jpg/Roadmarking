@@ -39,11 +39,11 @@
   <div class="section-title"><h2>ثبت گزارش روزانه</h2><span id="status" role="status"></span></div>
   <form id="report-form">
     <div class="grid four">
-      <label>تاریخ شمسی گزارش<input id="report-date" type="text" inputmode="numeric" placeholder="۱۴۰۵/۰۹/۱۳" required></label>
+      <label class="date-label">تاریخ شمسی گزارش<div class="date-field"><input id="report-date" type="text" inputmode="numeric" placeholder="۱۴۰۵/۰۹/۱۳" required readonly><button id="calendar-toggle" class="calendar-toggle" type="button" aria-label="انتخاب تاریخ">▦</button></div><div id="jalali-calendar" class="jalali-calendar" hidden></div></label>
       <label>نام دستگاه<input id="device-name" required placeholder="نام دستگاه خط‌کشی"></label>
       <label>شماره منطقه<input id="region" required placeholder="مثلاً ۳"></label>
-      <label>نام اپراتور<input id="operator" required></label>
-      <label>نام کمک‌اپراتور<input id="assistant"></label>
+      <label>نام اپراتور<select id="operator" required><option value="">انتخاب اپراتور</option><option>مجید خداکرمی</option><option>وحید عارف پور</option><option>مهدی هدهدی</option><option>عماد عمادی</option><option>مختار داوودی</option></select></label>
+      <label>نام کمک‌اپراتور<select id="assistant"><option value="">انتخاب کمک‌اپراتور</option><option>علی اکبر قاریان</option><option>پویا رفیعی نژاد</option><option>میثم نقی زاده</option><option>زهیر رئیسیان</option></select></label>
       <label>نام ناظر (خودکار)<input id="supervisor" readonly placeholder="برای ثبت نام ناظر وارد سامانه شوید"></label>
     </div>
     <h3>موجودی و دریافتی رنگ</h3>
