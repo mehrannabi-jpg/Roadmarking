@@ -65,6 +65,10 @@ class ReportItem(Base):
     yellow_rate_per_meter: Mapped[float] = mapped_column(Float, default=0)
     white_consumption: Mapped[float] = mapped_column(Float, default=0)
     yellow_consumption: Mapped[float] = mapped_column(Float, default=0)
+    filled_parts: Mapped[float] = mapped_column(Float, default=1)
+    empty_parts: Mapped[float] = mapped_column(Float, default=0)
+    fill_ratio: Mapped[float] = mapped_column(Float, default=1)
+    effective_length_m: Mapped[float] = mapped_column(Float, default=0)
     report: Mapped[Report] = relationship(back_populates="items")
 
 Base.metadata.create_all(bind=engine)
@@ -76,12 +80,23 @@ with engine.begin() as connection:
         connection.execute(text("ALTER TABLE reports ADD COLUMN owner_user_id INTEGER"))
     if "supervisor_name" not in columns:
         connection.execute(text("ALTER TABLE reports ADD COLUMN supervisor_name VARCHAR(120) NOT NULL DEFAULT ''"))
+    item_columns = {column["name"] for column in inspect(engine).get_columns("report_items")}
+    if "filled_parts" not in item_columns:
+        connection.execute(text("ALTER TABLE report_items ADD COLUMN filled_parts FLOAT NOT NULL DEFAULT 1"))
+    if "empty_parts" not in item_columns:
+        connection.execute(text("ALTER TABLE report_items ADD COLUMN empty_parts FLOAT NOT NULL DEFAULT 0"))
+    if "fill_ratio" not in item_columns:
+        connection.execute(text("ALTER TABLE report_items ADD COLUMN fill_ratio FLOAT NOT NULL DEFAULT 1"))
+    if "effective_length_m" not in item_columns:
+        connection.execute(text("ALTER TABLE report_items ADD COLUMN effective_length_m FLOAT NOT NULL DEFAULT 0"))
     connection.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_reports_client_id ON reports (client_id)"))
 
 class ItemInput(BaseModel):
     address: str = Field(min_length=1, max_length=300)
     marking_type: str = Field(min_length=1, max_length=120)
     length_m: float = Field(ge=0)
+    filled_parts: float = Field(default=1, ge=0)
+    empty_parts: float = Field(default=0, ge=0)
     white_rate_per_meter: float = Field(default=0, ge=0)
     yellow_rate_per_meter: float = Field(default=0, ge=0)
 
@@ -123,6 +138,10 @@ class ItemOutput(BaseModel):
     yellow_rate_per_meter: float
     white_consumption: float
     yellow_consumption: float
+    filled_parts: float
+    empty_parts: float
+    fill_ratio: float
+    effective_length_m: float
 
 class ReportOutput(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -270,25 +289,33 @@ def create_report(payload: ReportInput, user: User = Depends(get_current_user), 
             if user.role != "admin" and existing.owner_user_id != user.id:
                 raise HTTPException(status_code=409, detail="شناسه گزارش تکراری است")
             return existing
-    white_total = sum(item.length_m * item.white_rate_per_meter for item in payload.items)
-    yellow_total = sum(item.length_m * item.yellow_rate_per_meter for item in payload.items)
+    # Inventory opening is always the previous saved report's balance, never a client-entered value.
+    previous = db.scalar(select(Report).order_by(Report.created_at.desc(), Report.id.desc()).limit(1))
+    white_opening = previous.white_balance if previous else 0.0
+    yellow_opening = previous.yellow_balance if previous else 0.0
+    ratios = [(item.filled_parts / (item.filled_parts + item.empty_parts)) if (item.filled_parts + item.empty_parts) > 0 else 0.0 for item in payload.items]
+    effective_lengths = [item.length_m * ratio for item, ratio in zip(payload.items, ratios)]
+    white_total = sum(length * item.white_rate_per_meter for length, item in zip(effective_lengths, payload.items))
+    yellow_total = sum(length * item.yellow_rate_per_meter for length, item in zip(effective_lengths, payload.items))
     report = Report(
         client_id=payload.client_id, owner_user_id=user.id,
         report_date=payload.report_date, region=payload.region.strip(),
         operator=user.display_name, assistant_operator=payload.assistant_operator.strip(),
         supervisor_name=user.display_name,
-        white_opening=payload.white_opening, white_received=payload.white_received,
-        white_consumed=white_total, white_balance=payload.white_opening + payload.white_received - white_total,
-        yellow_opening=payload.yellow_opening, yellow_received=payload.yellow_received,
-        yellow_consumed=yellow_total, yellow_balance=payload.yellow_opening + payload.yellow_received - yellow_total,
+        white_opening=white_opening, white_received=payload.white_received,
+        white_consumed=white_total, white_balance=white_opening + payload.white_received - white_total,
+        yellow_opening=yellow_opening, yellow_received=payload.yellow_received,
+        yellow_consumed=yellow_total, yellow_balance=yellow_opening + payload.yellow_received - yellow_total,
     )
     report.items = [ReportItem(
         address=item.address.strip(), marking_type=item.marking_type.strip(),
         length_m=item.length_m, white_rate_per_meter=item.white_rate_per_meter,
         yellow_rate_per_meter=item.yellow_rate_per_meter,
-        white_consumption=item.length_m * item.white_rate_per_meter,
-        yellow_consumption=item.length_m * item.yellow_rate_per_meter,
-    ) for item in payload.items]
+        white_consumption=length * item.white_rate_per_meter,
+        yellow_consumption=length * item.yellow_rate_per_meter,
+        filled_parts=item.filled_parts, empty_parts=item.empty_parts,
+        fill_ratio=ratio, effective_length_m=length,
+    ) for item, ratio, length in zip(payload.items, ratios, effective_lengths)]
     db.add(report)
     db.commit()
     db.refresh(report)

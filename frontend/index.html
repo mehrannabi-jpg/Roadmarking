@@ -47,9 +47,9 @@
     </div>
     <h3>موجودی و دریافتی رنگ</h3>
     <div class="grid four">
-      <label>موجودی اولیه سفید<input id="white-opening" type="number" min="0" step="0.01" value="0"></label>
+      <label>موجودی قبلی سفید (خودکار)<input id="white-opening" type="number" value="0" readonly></label>
       <label>دریافتی سفید<input id="white-received" type="number" min="0" step="0.01" value="0"></label>
-      <label>موجودی اولیه زرد<input id="yellow-opening" type="number" min="0" step="0.01" value="0"></label>
+      <label>موجودی قبلی زرد (خودکار)<input id="yellow-opening" type="number" value="0" readonly></label>
       <label>دریافتی زرد<input id="yellow-received" type="number" min="0" step="0.01" value="0"></label>
     </div>
     <div class="section-title rows-heading"><h3>ردیف‌های عملیات</h3><button type="button" class="button secondary" id="add-row">＋ افزودن ردیف</button></div>
@@ -58,7 +58,7 @@
       <div>مصرف سفید<strong id="white-total">۰</strong></div><div>مانده سفید<strong id="white-balance">۰</strong></div>
       <div>مصرف زرد<strong id="yellow-total">۰</strong></div><div>مانده زرد<strong id="yellow-balance">۰</strong></div>
     </div>
-    <p class="hint">نرخ مصرف هر متر را مطابق مقدار واقعی کار وارد کنید؛ سامانه ضریب مصرف را حدس نمی‌زند.</p>
+    <p class="hint">موجودی قبلی از مانده آخرین گزارش ثبت‌شده دریافت می‌شود. در ردیف‌های خط‌کشی، نسبت قسمت پر به کل (پر + خالی) در محاسبه متراژ مؤثر اعمال می‌شود.</p>
     <button class="button primary" type="submit">ثبت گزارش</button>
   </form>
 </section>
@@ -69,7 +69,9 @@
 <label class="wide">آدرس محل<input class="address" required placeholder="آدرس یا محدوده اجرای کار"></label>
 <label>نوع خط‌کشی<input class="marking-type" required placeholder="مثلاً ممتد"></label>
 <label>متراژ (متر)<input class="length" type="number" min="0" step="0.01" value="0" required></label>
-<label>مصرف سفید/متر<input class="white-rate" type="number" min="0" step="0.001" value="0"></label>
+<label>قسمت پر<input class="filled-parts" type="number" min="0" step="0.01" value="1"></label>
+<label>قسمت خالی<input class="empty-parts" type="number" min="0" step="0.01" value="0"></label>
+<label>مصرف سفید/متر مؤثر<input class="white-rate" type="number" min="0" step="0.001" value="0"></label>
 <label>مصرف زرد/متر<input class="yellow-rate" type="number" min="0" step="0.001" value="0"></label>
 <button type="button" class="remove-row">حذف</button></div></template>
 <script src="config.js"></script>
