@@ -41,10 +41,10 @@
     <div class="grid four">
       <label class="date-label">تاریخ شمسی گزارش<div class="date-field"><input id="report-date" type="text" inputmode="numeric" placeholder="۱۴۰۵/۰۹/۱۳" required readonly><button id="calendar-toggle" class="calendar-toggle" type="button" aria-label="انتخاب تاریخ">▦</button></div><div id="jalali-calendar" class="jalali-calendar" hidden></div></label>
       <label>دستگاه خط‌کشی<select id="device-name" required><option value="">انتخاب دستگاه</option><option>هیوندا ۱</option><option>هیوندا ۲</option><option>هیوندا ۳</option><option>هیوندا ۴</option><option>هیوندا ۵</option><option>هافمن</option><option>ایرلس</option></select></label>
-      <label>شماره منطقه<input id="region" required placeholder="مثلاً ۳"></label>
+      <label>منطقه<select id="region" required><option value="">انتخاب منطقه</option><option value="منطقه 1">منطقه 1</option><option value="منطقه 2">منطقه 2</option><option value="منطقه 3">منطقه 3</option><option value="منطقه 4">منطقه 4</option><option value="منطقه 5">منطقه 5</option><option value="منطقه 6">منطقه 6</option><option value="منطقه 7">منطقه 7</option><option value="منطقه 8">منطقه 8</option><option value="منطقه 9">منطقه 9</option><option value="منطقه 10">منطقه 10</option><option value="منطقه 11">منطقه 11</option><option value="منطقه 12">منطقه 12</option><option value="منطقه 13">منطقه 13</option><option value="منطقه 14">منطقه 14</option><option value="منطقه 15">منطقه 15</option><option value="منطقه 16">منطقه 16</option><option value="منطقه 17">منطقه 17</option><option value="منطقه 18">منطقه 18</option><option value="منطقه 19">منطقه 19</option><option value="منطقه 20">منطقه 20</option><option value="منطقه 21">منطقه 21</option><option value="منطقه 22">منطقه 22</option><option value="سازمان ترافیک">سازمان ترافیک</option></select></label>
       <label>نام اپراتور<select id="operator" required><option value="">انتخاب اپراتور</option><option>مجید خداکرمی</option><option>وحید عارف پور</option><option>مهدی هدهدی</option><option>عماد عمادی</option><option>مختار داوودی</option></select></label>
       <label>نام کمک‌اپراتور<select id="assistant"><option value="">انتخاب کمک‌اپراتور</option><option>علی اکبر قاریان</option><option>پویا رفیعی نژاد</option><option>میثم نقی زاده</option><option>زهیر رئیسیان</option></select></label>
-      <label>نام ناظر (خودکار)<input id="supervisor" readonly placeholder="برای ثبت نام ناظر وارد سامانه شوید"></label>
+      <label>نام ناظر<select id="supervisor" required><option value="">انتخاب ناظر</option><option>میلاد رحمت پور</option><option>علی دباغی پور</option><option>مهدی فراهانی</option><option>همایون کشاورز</option><option>رسول حیدری</option><option>مهرداد نبی زاده</option><option>محمد ملکی</option><option>سامان نادی</option><option>محمد رحمت پور</option></select></label>
     </div>
     <h3>موجودی و دریافتی رنگ</h3>
     <div class="grid four">
@@ -66,11 +66,13 @@
     <button class="button primary" type="submit">ثبت گزارش</button>
   </form>
 </section>
-<section class="panel"><div class="section-title"><h2>گزارش‌های ثبت‌شده</h2><div><button class="button secondary" id="refresh" type="button">به‌روزرسانی</button> <button class="button primary" id="sync" type="button" disabled>همگام‌سازی با سرور</button></div></div><div id="reports" class="reports"><p class="muted">گزارش‌های ذخیره‌شده در این دستگاه</p></div></section>
+<section class="panel"><div class="section-title"><h2>گزارش‌های ثبت‌شده</h2><div><button class="button secondary" id="refresh" type="button">به‌روزرسانی</button> <button class="button secondary" id="export-excel" type="button">خروجی اکسل</button> <button class="button secondary" id="go-home" type="button">بازگشت به صفحه اصلی</button> <button class="button primary" id="sync" type="button" disabled>همگام‌سازی با سرور</button></div></div><div id="reports" class="reports"><p class="muted">گزارش‌های ذخیره‌شده در این دستگاه</p></div></section>
 </div>
 </main>
 <template id="row-template"><div class="operation-row">
 <label class="wide">آدرس محل<input class="address" required placeholder="آدرس یا محدوده اجرای کار"></label>
+<label>لوکیشن ابتدای کار<div class="gps-control"><input class="gps-start" readonly placeholder="ثبت با GPS"><button type="button" class="gps-button" data-gps="start">موقعیت</button></div></label>
+<label>لوکیشن انتهای کار<div class="gps-control"><input class="gps-end" readonly placeholder="ثبت با GPS"><button type="button" class="gps-button" data-gps="end">موقعیت</button></div></label>
 <label>عرض خط‌کشی<select class="width-cm" required><option value="15">۱۵ سانتی‌متر</option><option value="20">۲۰ سانتی‌متر</option></select></label>
 <label>فام رنگ<select class="line-color" required><option value="سفید">سفید</option><option value="زرد">زرد</option></select></label>
 <label>نوع خط‌کشی<select class="marking-type" required><option value="ممتد">ممتد</option><option value="منقطع">منقطع</option><option value="کرکره‌ای">کرکره‌ای</option></select></label>
