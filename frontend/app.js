@@ -6,6 +6,7 @@ const rows = document.getElementById("rows");
 const template = document.getElementById("row-template");
 const statusEl = document.getElementById("status");
 const API_BASE = (window.ROADMARKING_API_URL || "").replace(/\/$/, "");
+let remoteReportsCache = [];
 const number = (selector, root = document) => Number(root.querySelector(selector)?.value || 0);
 const fa = value => new Intl.NumberFormat("fa-IR", { maximumFractionDigits: 2 }).format(value);
 const localDate = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
@@ -99,7 +100,7 @@ function calculate(items) {
   };
 }
 function updateOpeningBalances() {
-  const reports = readReports().sort((a, b) => b.report_date.localeCompare(a.report_date) || Number(b.id) - Number(a.id));
+  const reports = [...readReports(), ...remoteReportsCache].sort((a, b) => Number(b.id || b.server_id || 0) - Number(a.id || a.server_id || 0));
   const latest = reports[0];
   document.getElementById("white-opening").value = latest ? Number(latest.white_balance || 0) : 0;
   document.getElementById("yellow-opening").value = latest ? Number(latest.yellow_balance || 0) : 0;
@@ -113,7 +114,7 @@ function updateTotals() {
   document.getElementById("yellow-balance").textContent = fa(number("#yellow-opening") + number("#yellow-received") - totals.yellow_consumed);
 }
 function showDetails(report) {
-  const lines = (report.items || []).map((item, i) => (i + 1) + ") " + item.address + " ـ " + item.marking_type + " ـ " + fa(item.length_m) + " متر ـ مصرف سفید: " + fa(item.white_consumption) + " ـ مصرف زرد: " + fa(item.yellow_consumption)).join("\n");
+  const lines = (report.items || []).map((item, i) => (i + 1) + ") " + item.address + " ـ " + item.marking_type + " ـ " + fa(item.length_m) + " متر ـ نسبت پر: " + fa((item.fill_ratio ?? ((item.filled_parts || 0) + (item.empty_parts || 0) > 0 ? (item.filled_parts || 0) / ((item.filled_parts || 0) + (item.empty_parts || 0)) : 0)) * 100) + "% ـ متراژ مؤثر: " + fa(item.effective_length_m ?? item.length_m) + " ـ مصرف سفید: " + fa(item.white_consumption) + " ـ مصرف زرد: " + fa(item.yellow_consumption)).join("\n");
   alert("تاریخ: " + report.report_date + "\nمنطقه: " + report.region + "\nاپراتور: " + report.operator + "\nکمک‌اپراتور: " + (report.assistant_operator || "—") +
     "\n\nسفید (موجودی/دریافتی/مصرف/مانده): " + [report.white_opening, report.white_received, report.white_consumed, report.white_balance].map(fa).join(" / ") +
     "\nزرد (موجودی/دریافتی/مصرف/مانده): " + [report.yellow_opening, report.yellow_received, report.yellow_consumed, report.yellow_balance].map(fa).join(" / ") + "\n\nردیف‌ها:\n" + lines);
@@ -140,6 +141,8 @@ async function loadReports() {
       if (response.status === 401) { logout(); throw new Error("نشست پایان یافته؛ دوباره وارد شوید."); }
       if (!response.ok) throw new Error("دریافت گزارش‌ها ناموفق بود");
       remote = await response.json();
+      remoteReportsCache = remote;
+      updateOpeningBalances();
     } catch (error) { statusEl.textContent = error.message || "گزارش‌های سرور دریافت نشدند."; }
   }
   renderReports(local, remote); updateSyncStatus();
