@@ -7,6 +7,7 @@ const template = document.getElementById("row-template");
 const statusEl = document.getElementById("status");
 const API_BASE = (window.ROADMARKING_API_URL || "").replace(/\/$/, "");
 let remoteReportsCache = [];
+let remoteInventoryCache = null;
 const number = (selector, root = document) => Number(root.querySelector(selector)?.value || 0);
 const fa = value => new Intl.NumberFormat("fa-IR", { maximumFractionDigits: 2 }).format(value);
 const localDate = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
@@ -98,12 +99,18 @@ function calculate() {
   };
 }
 function updateOpeningBalances() {
+  const localPending = readReports().filter(report => !report.synced);
+  localPending.sort((a, b) => (Date.parse(b.created_at || "") || Number(b.id || 0)) - (Date.parse(a.created_at || "") || Number(a.id || 0)));
+  const localLatest = localPending[0];
+  const serverTime = Date.parse(remoteInventoryCache?.created_at || "") || 0;
+  const localTime = localLatest ? (Date.parse(localLatest.created_at || "") || Number(localLatest.id || 0)) : 0;
+  if (remoteInventoryCache && (!localLatest || serverTime >= localTime)) {
+    document.getElementById("white-opening").value = Number(remoteInventoryCache.white_balance || 0);
+    document.getElementById("yellow-opening").value = Number(remoteInventoryCache.yellow_balance || 0);
+    return;
+  }
   const reports = [...readReports(), ...remoteReportsCache];
-  const savedAt = report => {
-    const timestamp = Date.parse(report.created_at || "");
-    return Number.isFinite(timestamp) && timestamp > 0 ? timestamp : Number(report.id || report.server_id || 0);
-  };
-  reports.sort((a, b) => savedAt(b) - savedAt(a));
+  reports.sort((a, b) => (Date.parse(b.created_at || "") || Number(b.id || b.server_id || 0)) - (Date.parse(a.created_at || "") || Number(a.id || a.server_id || 0)));
   const latest = reports[0];
   document.getElementById("white-opening").value = latest ? Number(latest.white_balance || 0) : 0;
   document.getElementById("yellow-opening").value = latest ? Number(latest.yellow_balance || 0) : 0;
@@ -145,6 +152,8 @@ async function loadReports() {
       if (!response.ok) throw new Error("دریافت گزارش‌ها ناموفق بود");
       remote = await response.json();
       remoteReportsCache = remote;
+      const inventoryResponse = await fetch(API_BASE + "/api/inventory/current", { headers: authHeaders() });
+      if (inventoryResponse.ok) remoteInventoryCache = await inventoryResponse.json();
       updateOpeningBalances();
     } catch (error) { statusEl.textContent = error.message || "گزارش‌های سرور دریافت نشدند."; }
   }
