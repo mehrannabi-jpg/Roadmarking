@@ -31,3 +31,14 @@ input:focus { outline: 2px solid #a9d2bd; border-color: #438565; }
 #login-message, #operator-message { color: #a2382c; font-size: 13px; }
 #admin-panel { border-color: #b8d7c4; }
 @media (max-width: 700px) { .login-grid { grid-template-columns: 1fr; } }
+
+select { width:100%; min-width:0; border:1px solid #ccd9d0; border-radius:8px; padding:10px; font:inherit; background:#fff; color:#1d2b26; }
+select:focus { outline:2px solid #a9d2bd; border-color:#438565; }
+input:disabled { background:#edf1ee; color:#829087; cursor:not-allowed; }
+.report-card { display:block; overflow:hidden; }
+.report-card h3 { margin:0 0 10px; font-size:15px; }
+.report-table { width:100%; border-collapse:collapse; margin-top:12px; font-size:12px; }
+.report-table th,.report-table td { border:1px solid #dfe8e2; padding:9px 7px; text-align:center; }
+.report-table th { background:#edf5f0; color:#174a3a; white-space:nowrap; }
+.report-table td:nth-child(2) { text-align:right; min-width:150px; }
+@media (max-width:700px) { .report-card { overflow-x:auto; } .report-table { min-width:650px; } }
