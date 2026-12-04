@@ -296,7 +296,9 @@ def create_report(payload: ReportInput, user: User = Depends(get_current_user), 
     previous = db.scalar(select(Report).order_by(Report.created_at.desc(), Report.id.desc()).limit(1))
     white_opening = previous.white_balance if previous else 0.0
     yellow_opening = previous.yellow_balance if previous else 0.0
-    ratios = [(item.filled_parts / (item.filled_parts + item.empty_parts)) if (item.filled_parts + item.empty_parts) > 0 else 0.0 for item in payload.items]
+    if any((item.filled_parts + item.empty_parts) <= 0 for item in payload.items):
+        raise HTTPException(status_code=422, detail="مجموع قسمت پر و خالی در هر ردیف باید بیشتر از صفر باشد")
+    ratios = [item.filled_parts / (item.filled_parts + item.empty_parts) for item in payload.items]
     effective_lengths = [item.length_m * ratio for item, ratio in zip(payload.items, ratios)]
     # Consumption is entered once by the supervisor in the report header.
     white_total = payload.white_consumed
