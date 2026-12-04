@@ -260,6 +260,9 @@ async function syncReports() {
       client_id: clientId, report_date: report.report_date, region: report.region, device_name: report.device_name || "ثبت نشده", operator: report.operator,
       assistant_operator: report.assistant_operator || "", white_received: report.white_received,
       yellow_received: report.yellow_received, white_consumed: report.white_consumed, yellow_consumed: report.yellow_consumed,
+      thinner_received: report.thinner_received || 0, thinner_consumed: report.thinner_consumed || 0,
+      line_maintenance_team: report.line_maintenance_team || "", line_maintenance_count: report.line_maintenance_count || 0,
+      vehicle_passenger: !!report.vehicle_passenger, vehicle_nissan: !!report.vehicle_nissan,
       items: report.items.map(({ address, start_lat, start_lon, end_lat, end_lon, width_cm, color, marking_type, length_m, line_count, filled_parts, empty_parts }) => ({ address, start_lat, start_lon, end_lat, end_lon, width_cm:width_cm||15, color:color||"سفید", marking_type, length_m, line_count: line_count || 1, filled_parts, empty_parts }))
     };
     try {
