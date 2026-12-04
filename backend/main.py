@@ -52,6 +52,14 @@ class Report(Base):
     yellow_received: Mapped[float] = mapped_column(Float, default=0)
     yellow_consumed: Mapped[float] = mapped_column(Float, default=0)
     yellow_balance: Mapped[float] = mapped_column(Float, default=0)
+    thinner_opening: Mapped[float] = mapped_column(Float, default=0)
+    thinner_received: Mapped[float] = mapped_column(Float, default=0)
+    thinner_consumed: Mapped[float] = mapped_column(Float, default=0)
+    thinner_balance: Mapped[float] = mapped_column(Float, default=0)
+    line_maintenance_team: Mapped[str] = mapped_column(String(120), default="")
+    line_maintenance_count: Mapped[int] = mapped_column(Integer, default=0)
+    vehicle_passenger: Mapped[bool] = mapped_column(default=False)
+    vehicle_nissan: Mapped[bool] = mapped_column(default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     items: Mapped[list["ReportItem"]] = relationship(back_populates="report", cascade="all, delete-orphan")
 
@@ -91,6 +99,18 @@ with engine.begin() as connection:
         connection.execute(text("ALTER TABLE reports ADD COLUMN device_name VARCHAR(120) NOT NULL DEFAULT ''"))
     if "supervisor_name" not in columns:
         connection.execute(text("ALTER TABLE reports ADD COLUMN supervisor_name VARCHAR(120) NOT NULL DEFAULT ''"))
+    for name, sql in {
+        "thinner_opening": "ALTER TABLE reports ADD COLUMN thinner_opening FLOAT NOT NULL DEFAULT 0",
+        "thinner_received": "ALTER TABLE reports ADD COLUMN thinner_received FLOAT NOT NULL DEFAULT 0",
+        "thinner_consumed": "ALTER TABLE reports ADD COLUMN thinner_consumed FLOAT NOT NULL DEFAULT 0",
+        "thinner_balance": "ALTER TABLE reports ADD COLUMN thinner_balance FLOAT NOT NULL DEFAULT 0",
+        "line_maintenance_team": "ALTER TABLE reports ADD COLUMN line_maintenance_team VARCHAR(120) NOT NULL DEFAULT ''",
+        "line_maintenance_count": "ALTER TABLE reports ADD COLUMN line_maintenance_count INTEGER NOT NULL DEFAULT 0",
+        "vehicle_passenger": "ALTER TABLE reports ADD COLUMN vehicle_passenger BOOLEAN NOT NULL DEFAULT 0",
+        "vehicle_nissan": "ALTER TABLE reports ADD COLUMN vehicle_nissan BOOLEAN NOT NULL DEFAULT 0",
+    }.items():
+        if name not in columns:
+            connection.execute(text(sql))
     item_columns = {column["name"] for column in inspect(engine).get_columns("report_items")}
     if "filled_parts" not in item_columns:
         connection.execute(text("ALTER TABLE report_items ADD COLUMN filled_parts FLOAT NOT NULL DEFAULT 1"))
@@ -144,6 +164,12 @@ class ReportInput(BaseModel):
     # Supervisor-entered consumption totals belong to the report header, not operation rows.
     white_consumed: float = Field(default=0, ge=0)
     yellow_consumed: float = Field(default=0, ge=0)
+    thinner_received: float = Field(default=0, ge=0)
+    thinner_consumed: float = Field(default=0, ge=0)
+    line_maintenance_team: str = Field(default="", max_length=120)
+    line_maintenance_count: int = Field(default=0, ge=0, le=10)
+    vehicle_passenger: bool = False
+    vehicle_nissan: bool = False
     items: list[ItemInput] = Field(min_length=1)
 
 def calculate_marking_ratio(filled_parts: float, empty_parts: float) -> float:
@@ -211,6 +237,14 @@ class ReportOutput(BaseModel):
     yellow_received: float
     yellow_consumed: float
     yellow_balance: float
+    thinner_opening: float
+    thinner_received: float
+    thinner_consumed: float
+    thinner_balance: float
+    line_maintenance_team: str
+    line_maintenance_count: int
+    vehicle_passenger: bool
+    vehicle_nissan: bool
     created_at: datetime
     items: list[ItemOutput]
 
@@ -340,10 +374,11 @@ def current_inventory(device_name: str = Query(default=""), _: User = Depends(ge
         statement = statement.where(Report.device_name == device_name.strip())
     latest = db.scalar(statement.limit(1))
     if latest is None:
-        return {"white_balance": 0.0, "yellow_balance": 0.0, "created_at": None}
+        return {"white_balance": 0.0, "yellow_balance": 0.0, "thinner_balance": 0.0, "created_at": None}
     return {
         "white_balance": latest.white_balance,
         "yellow_balance": latest.yellow_balance,
+        "thinner_balance": latest.thinner_balance,
         "created_at": latest.created_at.isoformat(),
     }
 
@@ -360,8 +395,9 @@ def create_report(payload: ReportInput, user: User = Depends(get_current_user), 
     previous = db.scalar(select(Report).where(Report.device_name == payload.device_name.strip()).order_by(Report.created_at.desc(), Report.id.desc()).limit(1))
     white_opening = previous.white_balance if previous else 0.0
     yellow_opening = previous.yellow_balance if previous else 0.0
-    if payload.white_consumed > white_opening + payload.white_received or payload.yellow_consumed > yellow_opening + payload.yellow_received:
-        raise HTTPException(status_code=422, detail="موجودی رنگ کافی نیست؛ مصرف نباید از موجودی قبلی به‌علاوه دریافتی بیشتر باشد")
+    thinner_opening = previous.thinner_balance if previous else 0.0
+    if payload.white_consumed > white_opening + payload.white_received or payload.yellow_consumed > yellow_opening + payload.yellow_received or payload.thinner_consumed > thinner_opening + payload.thinner_received:
+        raise HTTPException(status_code=422, detail="موجودی رنگ یا تینر کافی نیست؛ مصرف نباید از موجودی قبلی به‌علاوه دریافتی بیشتر باشد")
     if any((item.filled_parts + item.empty_parts) <= 0 for item in payload.items):
         raise HTTPException(status_code=422, detail="مجموع قسمت پر و خالی در هر ردیف باید بیشتر از صفر باشد")
     ratios = [calculate_marking_ratio(item.filled_parts, item.empty_parts) for item in payload.items]
@@ -383,6 +419,10 @@ def create_report(payload: ReportInput, user: User = Depends(get_current_user), 
         white_consumed=white_total, white_balance=white_opening + payload.white_received - white_total,
         yellow_opening=yellow_opening, yellow_received=payload.yellow_received,
         yellow_consumed=yellow_total, yellow_balance=yellow_opening + payload.yellow_received - yellow_total,
+        thinner_opening=thinner_opening, thinner_received=payload.thinner_received,
+        thinner_consumed=payload.thinner_consumed, thinner_balance=thinner_opening + payload.thinner_received - payload.thinner_consumed,
+        line_maintenance_team=payload.line_maintenance_team.strip(), line_maintenance_count=payload.line_maintenance_count,
+        vehicle_passenger=payload.vehicle_passenger, vehicle_nissan=payload.vehicle_nissan,
     )
     report.items = [ReportItem(
         address=item.address.strip(), marking_type=item.marking_type.strip(),
