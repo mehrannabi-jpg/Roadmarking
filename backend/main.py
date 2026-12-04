@@ -42,6 +42,7 @@ class Report(Base):
     region: Mapped[str] = mapped_column(String(100))
     operator: Mapped[str] = mapped_column(String(120))
     assistant_operator: Mapped[str] = mapped_column(String(120), default="")
+    supervisor_name: Mapped[str] = mapped_column(String(120), default="")
     white_opening: Mapped[float] = mapped_column(Float, default=0)
     white_received: Mapped[float] = mapped_column(Float, default=0)
     white_consumed: Mapped[float] = mapped_column(Float, default=0)
@@ -73,6 +74,8 @@ with engine.begin() as connection:
         connection.execute(text("ALTER TABLE reports ADD COLUMN client_id VARCHAR(80)"))
     if "owner_user_id" not in columns:
         connection.execute(text("ALTER TABLE reports ADD COLUMN owner_user_id INTEGER"))
+    if "supervisor_name" not in columns:
+        connection.execute(text("ALTER TABLE reports ADD COLUMN supervisor_name VARCHAR(120) NOT NULL DEFAULT ''"))
     connection.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_reports_client_id ON reports (client_id)"))
 
 class ItemInput(BaseModel):
@@ -128,6 +131,7 @@ class ReportOutput(BaseModel):
     region: str
     operator: str
     assistant_operator: str
+    supervisor_name: str
     white_opening: float
     white_received: float
     white_consumed: float
@@ -272,6 +276,7 @@ def create_report(payload: ReportInput, user: User = Depends(get_current_user), 
         client_id=payload.client_id, owner_user_id=user.id,
         report_date=payload.report_date, region=payload.region.strip(),
         operator=user.display_name, assistant_operator=payload.assistant_operator.strip(),
+        supervisor_name=user.display_name,
         white_opening=payload.white_opening, white_received=payload.white_received,
         white_consumed=white_total, white_balance=payload.white_opening + payload.white_received - white_total,
         yellow_opening=payload.yellow_opening, yellow_received=payload.yellow_received,
