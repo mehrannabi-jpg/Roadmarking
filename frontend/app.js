@@ -118,6 +118,8 @@ function collectRows() {
     const ratio = filled + empty > 0 ? filled / (filled + empty) : 0;
     return {
       address: row.querySelector(".address").value.trim(),
+      width_cm: Number(row.querySelector(".width-cm").value),
+      color: row.querySelector(".line-color").value,
       marking_type: row.querySelector(".marking-type").value,
       length_m: number(".length", row),
       line_count: Math.max(1, Math.floor(number(".line-count", row))),
@@ -151,10 +153,17 @@ function updateOpeningBalances() {
   document.getElementById("white-opening").value = latest ? Number(latest.white_balance || 0) : 0;
   document.getElementById("yellow-opening").value = latest ? Number(latest.yellow_balance || 0) : 0;
 }
+function averageConsumption(consumedKg, effectiveMeters) { return effectiveMeters > 0 ? (Number(consumedKg || 0) * 1000) / effectiveMeters : null; }
+function colorEffectiveLengths(items) { return { white: (items || []).filter(x => x.color === "سفید").reduce((s,x)=>s+Number(x.effective_length_m || 0),0), yellow: (items || []).filter(x => x.color === "زرد").reduce((s,x)=>s+Number(x.effective_length_m || 0),0) }; }
 function updateTotals() {
   updateOpeningBalances();
-  const effective = collectRows().reduce((sum,item)=>sum+item.effective_length_m,0);
+  const currentItems = collectRows();
+  const effective = currentItems.reduce((sum,item)=>sum+item.effective_length_m,0);
+  const colorLengths = colorEffectiveLengths(currentItems), consumption = calculate();
   document.getElementById("effective-total").textContent = fa(effective) + " متر";
+  const whiteAverage=averageConsumption(consumption.white_consumed,colorLengths.white), yellowAverage=averageConsumption(consumption.yellow_consumed,colorLengths.yellow);
+  document.getElementById("white-average").textContent = whiteAverage === null ? "— گرم/متر" : fa(whiteAverage) + " گرم/متر";
+  document.getElementById("yellow-average").textContent = yellowAverage === null ? "— گرم/متر" : fa(yellowAverage) + " گرم/متر";
   const totals = calculate();
   document.getElementById("white-total").textContent = fa(totals.white_consumed);
   document.getElementById("yellow-total").textContent = fa(totals.yellow_consumed);
@@ -317,9 +326,10 @@ function renderReports(reports,remoteReports=[]){
   const meta=document.createElement("p");meta.textContent="اپراتور: "+(report.operator||"—")+" | کمک‌اپراتور: "+(report.assistant_operator||"—")+" | ناظر: "+(report.supervisor_name||"—");card.append(meta);
   const stock=document.createElement("table");stock.className="report-table stock-table";stock.innerHTML="<thead><tr><th>رنگ</th><th>موجودی قبلی</th><th>دریافتی</th><th>مصرف</th><th>مانده</th></tr></thead>";
   const sb=document.createElement("tbody");[["سفید",report.white_opening,report.white_received,report.white_consumed,report.white_balance],["زرد",report.yellow_opening,report.yellow_received,report.yellow_consumed,report.yellow_balance]].forEach(vals=>{const tr=document.createElement("tr");vals.forEach((v,i)=>{const td=document.createElement("td");td.textContent=i?fa(v):v;tr.append(td);});sb.append(tr);});stock.append(sb);card.append(stock);
-  const table=document.createElement("table");table.className="report-table";table.innerHTML="<thead><tr><th>ردیف</th><th>آدرس</th><th>نوع خط‌کشی</th><th>تعداد خط</th><th>متراژ هر خط</th><th>مجموع متراژ</th><th>پر</th><th>خالی</th><th>طول مفید</th></tr></thead>";
-  const tb=document.createElement("tbody");(report.items||[]).forEach((item,i)=>{const tr=document.createElement("tr");[fa(i+1),item.address,item.marking_type,fa(item.line_count??1),fa(item.length_m),fa(item.total_length_m??item.length_m*(item.line_count??1)),item.marking_type==="ممتد"?"—":fa(item.filled_parts),item.marking_type==="ممتد"?"—":fa(item.empty_parts),fa(item.effective_length_m??(item.total_length_m??item.length_m*(item.line_count??1)))].forEach(v=>{const td=document.createElement("td");td.textContent=v;tr.append(td);});tb.append(tr);});
-  const tr=document.createElement("tr");tr.className="total-row";const label=document.createElement("td");label.colSpan=8;label.textContent="جمع کل مفید خط‌کشی";const value=document.createElement("td");value.textContent=fa(effectiveTotal(report.items))+" متر";tr.append(label,value);tb.append(tr);table.append(tb);card.append(table);
+  const colorLengths=colorEffectiveLengths(report.items),whiteAvg=averageConsumption(report.white_consumed,colorLengths.white),yellowAvg=averageConsumption(report.yellow_consumed,colorLengths.yellow);const avg=document.createElement("p");avg.textContent="میانگین مصرف سفید: "+(whiteAvg===null?"—":fa(whiteAvg)+" گرم/متر")+" | میانگین مصرف زرد: "+(yellowAvg===null?"—":fa(yellowAvg)+" گرم/متر");card.append(avg);
+  const table=document.createElement("table");table.className="report-table";table.innerHTML="<thead><tr><th>ردیف</th><th>آدرس</th><th>عرض (cm)</th><th>فام رنگ</th><th>نوع خط‌کشی</th><th>تعداد خط</th><th>متراژ هر خط</th><th>مجموع متراژ</th><th>پر</th><th>خالی</th><th>طول مفید</th></tr></thead>";
+  const tb=document.createElement("tbody");(report.items||[]).forEach((item,i)=>{const tr=document.createElement("tr");[fa(i+1),item.address,fa(item.width_cm??15),item.color||"—",item.marking_type,fa(item.line_count??1),fa(item.length_m),fa(item.total_length_m??item.length_m*(item.line_count??1)),item.marking_type==="ممتد"?"—":fa(item.filled_parts),item.marking_type==="ممتد"?"—":fa(item.empty_parts),fa(item.effective_length_m??(item.total_length_m??item.length_m*(item.line_count??1)))].forEach(v=>{const td=document.createElement("td");td.textContent=v;tr.append(td);});tb.append(tr);});
+  const tr=document.createElement("tr");tr.className="total-row";const label=document.createElement("td");label.colSpan=10;label.textContent="جمع کل مفید خط‌کشی";const value=document.createElement("td");value.textContent=fa(effectiveTotal(report.items))+" متر";tr.append(label,value);tb.append(tr);table.append(tb);card.append(table);
   const actions=document.createElement("div");actions.className="report-actions";const preview=document.createElement("button");preview.type="button";preview.textContent="پیش‌نمایش چاپ";preview.addEventListener("click",()=>printReport(report,false));const pdf=document.createElement("button");pdf.type="button";pdf.textContent="خروجی PDF (A4)";pdf.addEventListener("click",()=>printReport(report,true));actions.append(preview,pdf);card.append(actions);target.append(card);
  });
 }
@@ -340,7 +350,7 @@ function updateSyncStatus(){
 async function syncReports(){
  if(!API_BASE||!token()){statusEl.textContent="برای همگام‌سازی ابتدا وارد حساب شوید.";return;}if(!navigator.onLine){statusEl.textContent="برای همگام‌سازی، اینترنت گوشی را وصل کنید.";return;}
  const reports=readReports();let synced=0;
- for(const report of reports){if(report.synced)continue;const clientId=report.client_id||("local-"+report.id),payload={client_id:clientId,report_date:report.report_date,region:report.region,device_name:report.device_name||"ثبت نشده",operator:report.operator,assistant_operator:report.assistant_operator||"",white_received:report.white_received,yellow_received:report.yellow_received,white_consumed:report.white_consumed,yellow_consumed:report.yellow_consumed,items:report.items.map(({address,marking_type,length_m,line_count,filled_parts,empty_parts})=>({address,marking_type,length_m,line_count:line_count||1,filled_parts,empty_parts}))};
+ for(const report of reports){if(report.synced)continue;const clientId=report.client_id||("local-"+report.id),payload={client_id:clientId,report_date:report.report_date,region:report.region,device_name:report.device_name||"ثبت نشده",operator:report.operator,assistant_operator:report.assistant_operator||"",white_received:report.white_received,yellow_received:report.yellow_received,white_consumed:report.white_consumed,yellow_consumed:report.yellow_consumed,items:report.items.map(({address,width_cm,color,marking_type,length_m,line_count,filled_parts,empty_parts})=>({address,width_cm:width_cm||15,color:color||"سفید",marking_type,length_m,line_count:line_count||1,filled_parts,empty_parts}))};
   try{const response=await fetch(API_BASE+"/api/reports",{method:"POST",headers:authHeaders({"Content-Type":"application/json"}),body:JSON.stringify(payload)});if(response.status===401){logout();throw new Error("نشست پایان یافته؛ دوباره وارد شوید.");}const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data.detail||"ثبت در سرور ناموفق بود");report.synced=true;report.server_id=data.id;report.client_id=clientId;synced++;saveReports(reports);}catch(error){statusEl.textContent=error.message||"همگام‌سازی کامل نشد؛ اطلاعات روی گوشی محفوظ است.";break;}
  }
  if(synced)statusEl.textContent=fa(synced)+" گزارش با موفقیت به سرور ارسال شد.";updateSyncStatus();await loadReports();
@@ -357,7 +367,10 @@ document.getElementById("device-name").addEventListener("change",loadInventoryFo
 window.addEventListener("online",updateSyncStatus);window.addEventListener("offline",updateSyncStatus);
 form.addEventListener("submit",async event=>{
  event.preventDefault();let items;try{items=collectRows();jalaliToISO(document.getElementById("report-date").value);}catch(error){statusEl.textContent=error.message||"تاریخ شمسی معتبر نیست.";return;}
- if(!items.length||!document.getElementById("device-name").value||!document.getElementById("operator").value||items.some(item=>!item.address||!item.marking_type||(item.marking_type!=="ممتد"&&item.filled_parts+item.empty_parts<=0))){statusEl.textContent="حداقل یک ردیف کامل و اطلاعات اصلی گزارش را وارد کنید.";return;}
+ const colorInputs=["white-received","white-consumed","yellow-received","yellow-consumed"].map(id=>number("#"+id));
+ if(colorInputs.some(value=>!Number.isFinite(value)||value<0)){statusEl.textContent="مقدار رنگ (دریافتی و مصرف) نمی‌تواند منفی باشد.";return;}
+ if(number("#white-opening")+number("#white-received")-number("#white-consumed")<0||number("#yellow-opening")+number("#yellow-received")-number("#yellow-consumed")<0){statusEl.textContent="موجودی رنگ کافی نیست؛ مصرف نباید از موجودی قبلی به‌علاوه دریافتی بیشتر باشد.";return;}
+ if(!items.length||!document.getElementById("device-name").value||!document.getElementById("operator").value||items.some(item=>!item.address||!item.marking_type||![15,20].includes(item.width_cm)||!["سفید","زرد"].includes(item.color)||(item.marking_type!=="ممتد"&&item.filled_parts+item.empty_parts<=0))){statusEl.textContent="حداقل یک ردیف کامل و اطلاعات اصلی گزارش را وارد کنید.";return;}
  const totals=calculate(),whiteOpening=number("#white-opening"),whiteReceived=number("#white-received"),yellowOpening=number("#yellow-opening"),yellowReceived=number("#yellow-received"),reports=readReports(),id=Date.now(),user=currentUser();
  const report={id,client_id:"local-"+id,synced:false,report_date:jalaliToISO(document.getElementById("report-date").value),device_name:document.getElementById("device-name").value,region:document.getElementById("region").value.trim(),operator:document.getElementById("operator").value,assistant_operator:document.getElementById("assistant").value,supervisor_name:user?user.display_name:"",white_opening:whiteOpening,white_received:whiteReceived,white_consumed:totals.white_consumed,white_balance:whiteOpening+whiteReceived-totals.white_consumed,yellow_opening:yellowOpening,yellow_received:yellowReceived,yellow_consumed:totals.yellow_consumed,yellow_balance:yellowOpening+yellowReceived-totals.yellow_consumed,created_at:new Date().toISOString(),items:items.map(item=>({...item,white_rate_per_meter:0,yellow_rate_per_meter:0,white_consumption:0,yellow_consumption:0}))};
  try{reports.push(report);saveReports(reports);statusEl.textContent="گزارش روی گوشی ذخیره شد.";if(API_BASE&&navigator.onLine&&token())await syncReports();else if(API_BASE&&!token())statusEl.textContent="گزارش روی گوشی ذخیره شد؛ برای ثبت در پایگاه مرکزی وارد حساب شوید.";form.reset();document.getElementById("report-date").value=jalaliToday();document.getElementById("device-name").value=report.device_name;rows.replaceChildren();addRow();document.getElementById("jalali-calendar").hidden=true;updateTotals();renderReports(readReports(),remoteReportsCache);}catch{statusEl.textContent="فضای ذخیره‌سازی دستگاه کافی نیست؛ از اطلاعات نسخه پشتیبان تهیه کنید.";}
