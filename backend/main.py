@@ -293,6 +293,18 @@ def deactivate_operator(user_id: int, _: User = Depends(require_admin), db: Sess
     db.refresh(user)
     return user
 
+@app.get("/api/inventory/current")
+def current_inventory(_: User = Depends(get_current_user), db: Session = Depends(get_db)) -> dict:
+    latest = db.scalar(select(Report).order_by(Report.created_at.desc(), Report.id.desc()).limit(1))
+    if latest is None:
+        return {"white_balance": 0.0, "yellow_balance": 0.0, "created_at": None}
+    return {
+        "white_balance": latest.white_balance,
+        "yellow_balance": latest.yellow_balance,
+        "created_at": latest.created_at.isoformat(),
+    }
+
+
 @app.post("/api/reports", response_model=ReportOutput, status_code=201)
 def create_report(payload: ReportInput, user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> Report:
     if payload.client_id:
