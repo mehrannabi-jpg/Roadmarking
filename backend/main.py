@@ -290,7 +290,7 @@ def create_report(payload: ReportInput, user: User = Depends(get_current_user), 
                 raise HTTPException(status_code=409, detail="شناسه گزارش تکراری است")
             return existing
     # Inventory opening is always the previous saved report's balance, never a client-entered value.
-    previous = db.scalar(select(Report).order_by(Report.report_date.desc(), Report.id.desc()).limit(1))
+    previous = db.scalar(select(Report).order_by(Report.created_at.desc(), Report.id.desc()).limit(1))
     white_opening = previous.white_balance if previous else 0.0
     yellow_opening = previous.yellow_balance if previous else 0.0
     ratios = [(item.filled_parts / (item.filled_parts + item.empty_parts)) if (item.filled_parts + item.empty_parts) > 0 else 0.0 for item in payload.items]
