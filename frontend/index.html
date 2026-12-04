@@ -39,7 +39,8 @@
   <div class="section-title"><h2>ثبت گزارش روزانه</h2><span id="status" role="status"></span></div>
   <form id="report-form">
     <div class="grid four">
-      <label>تاریخ گزارش<input id="report-date" type="date" required></label>
+      <label>تاریخ شمسی گزارش<input id="report-date" type="text" inputmode="numeric" placeholder="۱۴۰۵/۰۹/۱۳" required></label>
+      <label>نام دستگاه<input id="device-name" required placeholder="نام دستگاه خط‌کشی"></label>
       <label>شماره منطقه<input id="region" required placeholder="مثلاً ۳"></label>
       <label>نام اپراتور<input id="operator" required></label>
       <label>نام کمک‌اپراتور<input id="assistant"></label>
@@ -69,7 +70,7 @@
 </main>
 <template id="row-template"><div class="operation-row">
 <label class="wide">آدرس محل<input class="address" required placeholder="آدرس یا محدوده اجرای کار"></label>
-<label>نوع خط‌کشی<input class="marking-type" required placeholder="مثلاً ممتد"></label>
+<label>نوع خط‌کشی<select class="marking-type" required><option value="ممتد">ممتد</option><option value="منقطع">منقطع</option><option value="کرکره‌ای">کرکره‌ای</option></select></label>
 <label>متراژ (متر)<input class="length" type="number" min="0" step="0.01" value="0" required></label>
 <label>قسمت پر<input class="filled-parts" type="number" min="0" step="0.01" value="1"></label>
 <label>قسمت خالی<input class="empty-parts" type="number" min="0" step="0.01" value="0"></label>
