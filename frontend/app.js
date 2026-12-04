@@ -101,19 +101,32 @@ async function createOperator(event) {
 function addRow() {
   const fragment = template.content.cloneNode(true);
   fragment.querySelector(".remove-row").addEventListener("click", event => { event.currentTarget.closest(".operation-row").remove(); updateTotals(); });
+  const type = fragment.querySelector(".marking-type");
+  const filled = fragment.querySelector(".filled-parts"), empty = fragment.querySelector(".empty-parts");
+  const toggleParts = () => {
+    const continuous = type.value === "ممتد";
+    [filled, empty].forEach(input => { input.disabled = continuous; if (continuous) input.value = input === filled ? "1" : "0"; });
+    updateTotals();
+  };
+  type.addEventListener("change", toggleParts);
   fragment.querySelectorAll("input").forEach(input => input.addEventListener("input", updateTotals));
+  toggleParts();
   rows.appendChild(fragment); updateTotals();
 }
 function collectRows() {
-  return [...rows.querySelectorAll(".operation-row")].map(row => ({
-    address: row.querySelector(".address").value.trim(),
-    marking_type: row.querySelector(".marking-type").value.trim(),
-    length_m: number(".length", row),
-    filled_parts: number(".filled-parts", row),
-    empty_parts: number(".empty-parts", row),
-    fill_ratio: (number(".filled-parts", row) + number(".empty-parts", row)) > 0 ? number(".filled-parts", row) / (number(".filled-parts", row) + number(".empty-parts", row)) : 0,
-    effective_length_m: number(".length", row) * ((number(".filled-parts", row) + number(".empty-parts", row)) > 0 ? number(".filled-parts", row) / (number(".filled-parts", row) + number(".empty-parts", row)) : 0)
-  }));
+  return [...rows.querySelectorAll(".operation-row")].map(row => {
+    const continuous = row.querySelector(".marking-type").value === "ممتد";
+    const filled = continuous ? 1 : number(".filled-parts", row);
+    const empty = continuous ? 0 : number(".empty-parts", row);
+    const ratio = filled + empty > 0 ? filled / (filled + empty) : 0;
+    return {
+      address: row.querySelector(".address").value.trim(),
+      marking_type: row.querySelector(".marking-type").value,
+      length_m: number(".length", row),
+      filled_parts: filled, empty_parts: empty,
+      fill_ratio: ratio, effective_length_m: number(".length", row) * ratio
+    };
+  });
 }
 function calculate() {
   return {
@@ -156,14 +169,26 @@ function renderReports(reports, remoteReports = []) {
   const target = document.getElementById("reports"); target.replaceChildren();
   const all = [...remoteReports, ...reports];
   if (!all.length) { target.innerHTML = '<p class="muted">هنوز گزارشی ثبت نشده است.</p>'; return; }
-  all.sort((a, b) => b.report_date.localeCompare(a.report_date) || String(b.id).localeCompare(String(a.id))).forEach(report => {
-    const card = document.createElement("div"); card.className = "report-card";
-    const info = document.createElement("div"), title = document.createElement("strong"), detail = document.createElement("p");
-    title.textContent = "گزارش منطقه " + report.region + " ـ " + report.report_date;
-    detail.textContent = "اپراتور: " + report.operator + " | ناظر: " + (report.supervisor_name || "—") + " | ردیف‌ها: " + (report.items || []).length + " | مانده سفید: " + fa(report.white_balance) + " | مانده زرد: " + fa(report.yellow_balance);
-    info.append(title, detail);
-    const button = document.createElement("button"); button.textContent = "جزئیات"; button.addEventListener("click", () => showDetails(report));
-    card.append(info, button); target.append(card);
+  all.sort((a,b) => String(b.created_at || b.report_date).localeCompare(String(a.created_at || a.report_date))).forEach(report => {
+    const card = document.createElement("article"); card.className = "report-card";
+    const title = document.createElement("h3");
+    title.textContent = "دستگاه: " + (report.device_name || "—") + " | منطقه " + report.region + " | " + isoToJalali(report.report_date);
+    card.append(title);
+    const meta = document.createElement("p");
+    meta.textContent = "اپراتور: " + report.operator + " | کمک‌اپراتور: " + (report.assistant_operator || "—") + " | ناظر: " + (report.supervisor_name || "—");
+    card.append(meta);
+    const stock = document.createElement("p");
+    stock.textContent = "سفید ـ قبلی: " + fa(report.white_opening) + "، دریافتی: " + fa(report.white_received) + "، مصرف: " + fa(report.white_consumed) + "، مانده: " + fa(report.white_balance) + " | زرد ـ قبلی: " + fa(report.yellow_opening) + "، دریافتی: " + fa(report.yellow_received) + "، مصرف: " + fa(report.yellow_consumed) + "، مانده: " + fa(report.yellow_balance);
+    card.append(stock);
+    const table = document.createElement("table"); table.className = "report-table";
+    table.innerHTML = "<thead><tr><th>ردیف</th><th>آدرس</th><th>نوع خط‌کشی</th><th>متراژ کل</th><th>پر</th><th>خالی</th><th>متراژ مفید</th></tr></thead>";
+    const tbody = document.createElement("tbody");
+    (report.items || []).forEach((item,i) => {
+      const tr = document.createElement("tr");
+      [fa(i+1),item.address,item.marking_type,fa(item.length_m),item.marking_type==="ممتد"?"—":fa(item.filled_parts),item.marking_type==="ممتد"?"—":fa(item.empty_parts),fa(item.effective_length_m ?? item.length_m)].forEach(value => { const td=document.createElement("td"); td.textContent=value; tr.append(td); });
+      tbody.append(tr);
+    });
+    table.append(tbody); card.append(table); target.append(card);
   });
 }
 async function loadReports() {
