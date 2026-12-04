@@ -47,9 +47,6 @@ function updateAuthView() {
   document.getElementById("app-panels").hidden = false;
   document.getElementById("session-name").textContent = user ? user.display_name + " (" + (user.role === "admin" ? "مدیر" : "اپراتور") + ")" : "حالت آفلاین";
   document.getElementById("admin-panel").hidden = !user || user.role !== "admin";
-  const operatorInput = document.getElementById("operator");
-  if (user) { operatorInput.value = user.display_name; operatorInput.readOnly = true; }
-  else operatorInput.readOnly = false;
   const supervisorInput = document.getElementById("supervisor");
   supervisorInput.value = user ? user.display_name : "";
   supervisorInput.readOnly = true;
@@ -137,7 +134,8 @@ function calculate() {
   };
 }
 function updateOpeningBalances() {
-  const localPending = readReports().filter(report => !report.synced);
+  const selectedDevice = document.getElementById("device-name").value.trim();
+  const localPending = readReports().filter(report => !report.synced && (report.device_name || "").trim() === selectedDevice);
   localPending.sort((a, b) => (Date.parse(b.created_at || "") || Number(b.id || 0)) - (Date.parse(a.created_at || "") || Number(a.id || 0)));
   const localLatest = localPending[0];
   const serverTime = Date.parse(remoteInventoryCache?.created_at || "") || 0;
@@ -147,7 +145,7 @@ function updateOpeningBalances() {
     document.getElementById("yellow-opening").value = Number(remoteInventoryCache.yellow_balance || 0);
     return;
   }
-  const reports = [...readReports(), ...remoteReportsCache];
+  const reports = [...readReports(), ...remoteReportsCache].filter(report => (report.device_name || "").trim() === selectedDevice);
   reports.sort((a, b) => (Date.parse(b.created_at || "") || Number(b.id || b.server_id || 0)) - (Date.parse(a.created_at || "") || Number(a.id || a.server_id || 0)));
   const latest = reports[0];
   document.getElementById("white-opening").value = latest ? Number(latest.white_balance || 0) : 0;
@@ -202,8 +200,7 @@ async function loadReports() {
       if (!response.ok) throw new Error("دریافت گزارش‌ها ناموفق بود");
       remote = await response.json();
       remoteReportsCache = remote;
-      const inventoryResponse = await fetch(API_BASE + "/api/inventory/current", { headers: authHeaders() });
-      if (inventoryResponse.ok) remoteInventoryCache = await inventoryResponse.json();
+      await loadInventoryForDevice();
       updateOpeningBalances();
     } catch (error) { statusEl.textContent = error.message || "گزارش‌های سرور دریافت نشدند."; }
   }
@@ -256,6 +253,8 @@ document.getElementById("yellow-consumed").addEventListener("input", updateTotal
 document.getElementById("add-row").addEventListener("click", addRow);
 document.getElementById("refresh").addEventListener("click", loadReports);
 document.getElementById("sync").addEventListener("click", syncReports);
+document.getElementById("device-name").addEventListener("change", loadInventoryForDevice);
+document.getElementById("device-name").addEventListener("blur", loadInventoryForDevice);
 window.addEventListener("online", updateSyncStatus);
 window.addEventListener("offline", updateSyncStatus);
 form.addEventListener("submit", async event => {
@@ -272,7 +271,7 @@ form.addEventListener("submit", async event => {
     report_date: jalaliToISO(document.getElementById("report-date").value),
     device_name: document.getElementById("device-name").value.trim(),
     region: document.getElementById("region").value.trim(),
-    operator: user ? user.display_name : document.getElementById("operator").value.trim(),
+    operator: document.getElementById("operator").value.trim(),
     assistant_operator: document.getElementById("assistant").value.trim(),
     supervisor_name: user ? user.display_name : "",
     white_opening: whiteOpening, white_received: whiteReceived,
