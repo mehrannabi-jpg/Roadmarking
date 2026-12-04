@@ -48,9 +48,8 @@ function updateAuthView() {
   document.getElementById("session-name").textContent = user ? user.display_name + " (" + (user.role === "admin" ? "مدیر" : "اپراتور") + ")" : "حالت آفلاین";
   document.getElementById("admin-panel").hidden = !user || user.role !== "admin";
   const supervisorInput = document.getElementById("supervisor");
-  supervisorInput.value = user ? user.display_name : "";
-  supervisorInput.readOnly = true;
-  supervisorInput.placeholder = user ? "" : "برای ثبت نام ناظر وارد سامانه شوید";
+  supervisorInput.readOnly = false;
+  supervisorInput.placeholder = "";
   updateSyncStatus();
 }
 async function login(event) {
@@ -98,7 +97,7 @@ async function createOperator(event) {
 function addRow() {
   const fragment = template.content.cloneNode(true);
   fragment.querySelector(".remove-row").addEventListener("click", event => { event.currentTarget.closest(".operation-row").remove(); updateTotals(); });
-  fragment.querySelectorAll(".gps-button").forEach(button=>button.addEventListener("click",()=>{const row=button.closest(".operation-row"),kind=button.dataset.gps,input=row.querySelector(kind==="start"?".gps-start":".gps-end");if(!navigator.geolocation){statusEl.textContent="مرورگر گوشی از GPS پشتیبانی نمی‌کند.";return;}button.disabled=true;button.textContent="در حال دریافت";navigator.geolocation.getCurrentPosition(position=>{const lat=position.coords.latitude,lon=position.coords.longitude;input.value=lat.toFixed(6)+", "+lon.toFixed(6);row.dataset[kind+"Lat"]=String(lat);row.dataset[kind+"Lon"]=String(lon);button.disabled=false;button.textContent="موقعیت";statusEl.textContent="موقعیت GPS ثبت شد.";},error=>{button.disabled=false;button.textContent="موقعیت";statusEl.textContent=error.code===1?"دسترسی موقعیت مکانی را از تنظیمات مرورگر مجاز کنید.":"دریافت GPS ناموفق بود؛ GPS گوشی را بررسی کنید.";},{enableHighAccuracy:true,timeout:20000,maximumAge:0});}));
+  fragment.querySelectorAll(".gps-button").forEach(button=>button.addEventListener("click",()=>{const row=button.closest(".operation-row"),kind=button.dataset.gps,input=row.querySelector(kind==="start"?".gps-start":".gps-end");if(!navigator.geolocation){statusEl.textContent="مرورگر گوشی از GPS پشتیبانی نمی‌کند.";return;}button.disabled=true;button.textContent="در حال دریافت";navigator.geolocation.getCurrentPosition(position=>{const lat=position.coords.latitude,lon=position.coords.longitude;input.value=lat.toFixed(6)+", "+lon.toFixed(6);row.dataset[kind+"Lat"]=String(lat);row.dataset[kind+"Lon"]=String(lon);let mapLink=row.querySelector(".gps-map-"+kind);if(!mapLink){mapLink=document.createElement("a");mapLink.className="gps-map-link gps-map-"+kind;mapLink.target="_blank";mapLink.rel="noopener";input.parentElement.insertAdjacentElement("afterend",mapLink);}mapLink.href="https://www.google.com/maps?q="+encodeURIComponent(lat+","+lon);mapLink.textContent="نمایش موقعیت در گوگل‌مپ";button.disabled=false;button.textContent="ثبت GPS";statusEl.textContent="مختصات GPS گوشی ثبت شد؛ برای مشاهده روی نقشه، لینک گوگل‌مپ را بزنید.";},error=>{button.disabled=false;button.textContent="ثبت GPS";statusEl.textContent=error.code===1?"دسترسی موقعیت مکانی را از تنظیمات مرورگر مجاز کنید.":"دریافت GPS ناموفق بود؛ GPS گوشی را بررسی کنید.";},{enableHighAccuracy:true,timeout:20000,maximumAge:0});}));
   const type = fragment.querySelector(".marking-type");
   const filled = fragment.querySelector(".filled-parts"), empty = fragment.querySelector(".empty-parts");
   const toggleParts = () => {
@@ -149,6 +148,7 @@ function updateOpeningBalances() {
   if (remoteInventoryCache && (!localLatest || serverTime >= localTime)) {
     document.getElementById("white-opening").value = Number(remoteInventoryCache.white_balance || 0);
     document.getElementById("yellow-opening").value = Number(remoteInventoryCache.yellow_balance || 0);
+    document.getElementById("thinner-opening").value = Number(remoteInventoryCache.thinner_balance || 0);
     return;
   }
   const reports = [...readReports(), ...remoteReportsCache].filter(report => (report.device_name || "").trim() === selectedDevice);
@@ -156,6 +156,7 @@ function updateOpeningBalances() {
   const latest = reports[0];
   document.getElementById("white-opening").value = latest ? Number(latest.white_balance || 0) : 0;
   document.getElementById("yellow-opening").value = latest ? Number(latest.yellow_balance || 0) : 0;
+  document.getElementById("thinner-opening").value = latest ? Number(latest.thinner_balance || 0) : 0;
 }
 function averageConsumption(consumedKg, effectiveMeters) { return effectiveMeters > 0 ? (Number(consumedKg || 0) * 1000) / effectiveMeters : null; }
 function colorEffectiveLengths(items) { return { white: (items || []).filter(x => x.color === "سفید").reduce((s,x)=>s+Number(x.effective_length_m || 0),0), yellow: (items || []).filter(x => x.color === "زرد").reduce((s,x)=>s+Number(x.effective_length_m || 0),0) }; }
@@ -173,6 +174,9 @@ function updateTotals() {
   document.getElementById("yellow-total").textContent = fa(totals.yellow_consumed);
   document.getElementById("white-balance").textContent = fa(number("#white-opening") + number("#white-received") - totals.white_consumed);
   document.getElementById("yellow-balance").textContent = fa(number("#yellow-opening") + number("#yellow-received") - totals.yellow_consumed);
+  const thinnerBalance = number("#thinner-opening") + number("#thinner-received") - number("#thinner-consumed");
+  const thinnerBalanceEl = document.getElementById("thinner-balance");
+  if (thinnerBalanceEl) thinnerBalanceEl.textContent = fa(thinnerBalance);
 }
 function showDetails(report) {
   const lines = (report.items || []).map((item, i) => (i + 1) + ") " + item.address + " ـ " + item.marking_type + " ـ " + fa(item.length_m) + " متر ـ نسبت پر: " + fa((item.fill_ratio ?? ((item.filled_parts || 0) + (item.empty_parts || 0) > 0 ? (item.filled_parts || 0) / ((item.filled_parts || 0) + (item.empty_parts || 0)) : 0)) * 100) + "% ـ متراژ مؤثر: " + fa(item.effective_length_m ?? item.length_m)).join("\n");
@@ -281,6 +285,7 @@ document.getElementById("white-received").addEventListener("input", updateTotals
 document.getElementById("yellow-received").addEventListener("input", updateTotals);
 document.getElementById("white-consumed").addEventListener("input", updateTotals);
 document.getElementById("yellow-consumed").addEventListener("input", updateTotals);
+["thinner-received","thinner-consumed"].forEach(id=>document.getElementById(id).addEventListener("input",updateTotals));
 document.getElementById("add-row").addEventListener("click", addRow);
 document.getElementById("refresh").addEventListener("click", loadReports);
 document.getElementById("sync").addEventListener("click", syncReports);
@@ -348,14 +353,16 @@ function renderReports(reports,remoteReports=[]){
  });
 }
 function exportReportsExcel(){
- const all=[...remoteReportsCache,...readReports()];
- if(!all.length){statusEl.textContent="گزارشی برای خروجی گرفتن وجود ندارد.";return;}
- const headers=["تاریخ شمسی","دستگاه","منطقه","اپراتور","کمک اپراتور","ناظر","موجودی قبلی سفید","دریافتی سفید","مصرف سفید","مانده سفید","موجودی قبلی زرد","دریافتی زرد","مصرف زرد","مانده زرد","آدرس","عرض سانتی‌متر","رنگ","نوع خط‌کشی","تعداد خط","متراژ هر خط","مجموع متراژ","قسمت پر","قسمت خالی","طول مفید","GPS ابتدای کار","GPS انتهای کار"];
- const q=v=>'"'+String(v??'').replace(/"/g,'""')+'"';
- const lines=[headers.map(q).join(',')];
- all.forEach(report=>(report.items||[]).forEach(item=>lines.push([isoToJalali(report.report_date),report.device_name,report.region,report.operator,report.assistant_operator,report.supervisor_name,report.white_opening,report.white_received,report.white_consumed,report.white_balance,report.yellow_opening,report.yellow_received,report.yellow_consumed,report.yellow_balance,item.address,item.width_cm,item.color,item.marking_type,item.line_count,item.length_m,item.total_length_m??item.length_m*(item.line_count||1),item.filled_parts,item.empty_parts,item.effective_length_m,item.start_lat!=null&&item.start_lon!=null?item.start_lat+', '+item.start_lon:'',item.end_lat!=null&&item.end_lon!=null?item.end_lat+', '+item.end_lon:''].map(q).join(','))));
- const blob=new Blob(['\uFEFF'+lines.join('\r\n')],{type:'text/csv;charset=utf-8'});
- const url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download='گزارش-خط-کشی-'+jalaliToday().replaceAll('/','-')+'.csv';document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1500);statusEl.textContent='فایل سازگار با Excel آماده شد.';
+ const byId=new Map();
+ [...remoteReportsCache,...readReports()].forEach(report=>{const key=report.server_id?"server-"+report.server_id:report.id?"local-"+report.id:report.client_id||JSON.stringify(report);byId.set(key,report);});
+ const all=[...byId.values()];if(!all.length){statusEl.textContent="گزارشی برای خروجی گرفتن وجود ندارد.";return;}
+ const headers=["تاریخ شمسی","دستگاه","منطقه","اپراتور","کمک اپراتور","ناظر","اکیپ خط‌نگهدار","تعداد نفرات","سواری","نیسان","موجودی قبلی سفید","دریافتی سفید","مصرف سفید","مانده سفید","موجودی قبلی زرد","دریافتی زرد","مصرف زرد","مانده زرد","موجودی قبلی تینر","دریافتی تینر","مصرف تینر","مانده تینر","آدرس","عرض سانتی‌متر","رنگ","نوع خط‌کشی","تعداد خط","متراژ هر خط","مجموع متراژ","قسمت پر","قسمت خالی","طول مفید","GPS ابتدای کار","GPS انتهای کار"];
+ const q=v=>'"'+String(v??"").replace(/"/g,'""')+'"';const lines=[headers.map(q).join(",")];
+ all.forEach(report=>(report.items||[]).forEach(item=>lines.push([isoToJalali(report.report_date),report.device_name,report.region,report.operator,report.assistant_operator,report.supervisor_name,report.line_maintenance_team,report.line_maintenance_count,report.vehicle_passenger?"بله":"خیر",report.vehicle_nissan?"بله":"خیر",report.white_opening,report.white_received,report.white_consumed,report.white_balance,report.yellow_opening,report.yellow_received,report.yellow_consumed,report.yellow_balance,report.thinner_opening,report.thinner_received,report.thinner_consumed,report.thinner_balance,item.address,item.width_cm,item.color,item.marking_type,item.line_count,item.length_m,item.total_length_m??item.length_m*(item.line_count||1),item.filled_parts,item.empty_parts,item.effective_length_m,item.start_lat!=null&&item.start_lon!=null?item.start_lat+", "+item.start_lon:"",item.end_lat!=null&&item.end_lon!=null?item.end_lat+", "+item.end_lon:""].map(q).join(","))));
+ const blob=new Blob(["\\uFEFF"+lines.join("\\r\\n")],{type:"text/csv;charset=utf-8"}),url=URL.createObjectURL(blob),name="گزارش-خط-کشی-"+jalaliToday().replaceAll("/","-")+".csv";
+ let box=document.getElementById("excel-download-wrap");if(!box){box=document.createElement("div");box.id="excel-download-wrap";box.className="excel-download-wrap";document.getElementById("reports").prepend(box);}
+ box.replaceChildren();const link=document.createElement("a");link.href=url;link.download=name;link.textContent="دانلود فایل اکسل (CSV)";link.setAttribute("role","button");box.append(link);
+ const note=document.createElement("p");note.textContent="برای شروع دانلود، روی دکمه سبز بالا بزنید. فایل با Excel باز می‌شود.";box.append(note);statusEl.textContent="فایل آماده است؛ برای دانلود روی پیوند سبز بزنید.";
 }
 async function loadReports(){
  const local=readReports();let remote=[];
@@ -374,7 +381,7 @@ function updateSyncStatus(){
 async function syncReports(){
  if(!API_BASE||!token()){statusEl.textContent="برای همگام‌سازی ابتدا وارد حساب شوید.";return;}if(!navigator.onLine){statusEl.textContent="برای همگام‌سازی، اینترنت گوشی را وصل کنید.";return;}
  const reports=readReports();let synced=0;
- for(const report of reports){if(report.synced)continue;const clientId=report.client_id||("local-"+report.id),payload={client_id:clientId,report_date:report.report_date,region:report.region,device_name:report.device_name||"ثبت نشده",operator:report.operator,assistant_operator:report.assistant_operator||"",white_received:report.white_received,yellow_received:report.yellow_received,white_consumed:report.white_consumed,yellow_consumed:report.yellow_consumed,items:report.items.map(({address,width_cm,color,marking_type,length_m,line_count,filled_parts,empty_parts})=>({address,width_cm:width_cm||15,color:color||"سفید",marking_type,length_m,line_count:line_count||1,filled_parts,empty_parts}))};
+ for(const report of reports){if(report.synced)continue;const clientId=report.client_id||("local-"+report.id),payload={client_id:clientId,report_date:report.report_date,region:report.region,device_name:report.device_name||"ثبت نشده",operator:report.operator,assistant_operator:report.assistant_operator||"",white_received:report.white_received,yellow_received:report.yellow_received,white_consumed:report.white_consumed,yellow_consumed:report.yellow_consumed,thinner_received:report.thinner_received,thinner_consumed:report.thinner_consumed,line_maintenance_team:report.line_maintenance_team,line_maintenance_count:report.line_maintenance_count,vehicle_passenger:report.vehicle_passenger,vehicle_nissan:report.vehicle_nissan,items:report.items.map(({address,width_cm,color,marking_type,length_m,line_count,filled_parts,empty_parts})=>({address,width_cm:width_cm||15,color:color||"سفید",marking_type,length_m,line_count:line_count||1,filled_parts,empty_parts}))};
   try{const response=await fetch(API_BASE+"/api/reports",{method:"POST",headers:authHeaders({"Content-Type":"application/json"}),body:JSON.stringify(payload)});if(response.status===401){logout();throw new Error("نشست پایان یافته؛ دوباره وارد شوید.");}const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data.detail||"ثبت در سرور ناموفق بود");report.synced=true;report.server_id=data.id;report.client_id=clientId;synced++;saveReports(reports);}catch(error){statusEl.textContent=error.message||"همگام‌سازی کامل نشد؛ اطلاعات روی گوشی محفوظ است.";break;}
  }
  if(synced)statusEl.textContent=fa(synced)+" گزارش با موفقیت به سرور ارسال شد.";updateSyncStatus();await loadReports();
@@ -393,12 +400,12 @@ document.getElementById("device-name").addEventListener("change",loadInventoryFo
 window.addEventListener("online",updateSyncStatus);window.addEventListener("offline",updateSyncStatus);
 form.addEventListener("submit",async event=>{
  event.preventDefault();let items;try{items=collectRows();jalaliToISO(document.getElementById("report-date").value);}catch(error){statusEl.textContent=error.message||"تاریخ شمسی معتبر نیست.";return;}
- const colorInputs=["white-received","white-consumed","yellow-received","yellow-consumed"].map(id=>number("#"+id));
+ const colorInputs=["white-received","white-consumed","yellow-received","yellow-consumed","thinner-received","thinner-consumed"].map(id=>number("#"+id));
  if(colorInputs.some(value=>!Number.isFinite(value)||value<0)){statusEl.textContent="مقدار رنگ (دریافتی و مصرف) نمی‌تواند منفی باشد.";return;}
- if(number("#white-opening")+number("#white-received")-number("#white-consumed")<0||number("#yellow-opening")+number("#yellow-received")-number("#yellow-consumed")<0){statusEl.textContent="موجودی رنگ کافی نیست؛ مصرف نباید از موجودی قبلی به‌علاوه دریافتی بیشتر باشد.";return;}
+ if(number("#white-opening")+number("#white-received")-number("#white-consumed")<0||number("#yellow-opening")+number("#yellow-received")-number("#yellow-consumed")<0||number("#thinner-opening")+number("#thinner-received")-number("#thinner-consumed")<0){statusEl.textContent="موجودی رنگ یا تینر کافی نیست؛ مصرف نباید از موجودی قبلی به‌علاوه دریافتی بیشتر باشد.";return;}
  if(!items.length||!document.getElementById("device-name").value||!document.getElementById("operator").value||!document.getElementById("supervisor").value||items.some(item=>!item.address||!item.marking_type||![15,20].includes(item.width_cm)||!["سفید","زرد"].includes(item.color)||(item.marking_type!=="ممتد"&&item.filled_parts+item.empty_parts<=0))){statusEl.textContent="حداقل یک ردیف کامل و اطلاعات اصلی گزارش را وارد کنید.";return;}
- const totals=calculate(),whiteOpening=number("#white-opening"),whiteReceived=number("#white-received"),yellowOpening=number("#yellow-opening"),yellowReceived=number("#yellow-received"),reports=readReports(),id=Date.now(),user=currentUser();
- const report={id,client_id:"local-"+id,synced:false,report_date:jalaliToISO(document.getElementById("report-date").value),device_name:document.getElementById("device-name").value,region:document.getElementById("region").value.trim(),operator:document.getElementById("operator").value,assistant_operator:document.getElementById("assistant").value,supervisor_name:document.getElementById("supervisor").value,white_opening:whiteOpening,white_received:whiteReceived,white_consumed:totals.white_consumed,white_balance:whiteOpening+whiteReceived-totals.white_consumed,yellow_opening:yellowOpening,yellow_received:yellowReceived,yellow_consumed:totals.yellow_consumed,yellow_balance:yellowOpening+yellowReceived-totals.yellow_consumed,created_at:new Date().toISOString(),items:items.map(item=>({...item,white_rate_per_meter:0,yellow_rate_per_meter:0,white_consumption:0,yellow_consumption:0}))};
+ const totals=calculate(),whiteOpening=number("#white-opening"),whiteReceived=number("#white-received"),yellowOpening=number("#yellow-opening"),yellowReceived=number("#yellow-received"),thinnerOpening=number("#thinner-opening"),thinnerReceived=number("#thinner-received"),thinnerConsumed=number("#thinner-consumed"),reports=readReports(),id=Date.now(),user=currentUser();
+ const report={id,client_id:"local-"+id,synced:false,report_date:jalaliToISO(document.getElementById("report-date").value),device_name:document.getElementById("device-name").value,region:document.getElementById("region").value.trim(),operator:document.getElementById("operator").value,assistant_operator:document.getElementById("assistant").value,supervisor_name:document.getElementById("supervisor").value,line_maintenance_team:document.getElementById("line-maintenance-team").value,line_maintenance_count:Number(document.getElementById("line-maintenance-count").value),vehicle_passenger:document.getElementById("vehicle-passenger").checked,vehicle_nissan:document.getElementById("vehicle-nissan").checked,thinner_opening:thinnerOpening,thinner_received:thinnerReceived,thinner_consumed:thinnerConsumed,thinner_balance:thinnerOpening+thinnerReceived-thinnerConsumed,white_opening:whiteOpening,white_received:whiteReceived,white_consumed:totals.white_consumed,white_balance:whiteOpening+whiteReceived-totals.white_consumed,yellow_opening:yellowOpening,yellow_received:yellowReceived,yellow_consumed:totals.yellow_consumed,yellow_balance:yellowOpening+yellowReceived-totals.yellow_consumed,created_at:new Date().toISOString(),items:items.map(item=>({...item,white_rate_per_meter:0,yellow_rate_per_meter:0,white_consumption:0,yellow_consumption:0}))};
  try{reports.push(report);saveReports(reports);statusEl.textContent="گزارش روی گوشی ذخیره شد.";if(API_BASE&&navigator.onLine&&token())await syncReports();else if(API_BASE&&!token())statusEl.textContent="گزارش روی گوشی ذخیره شد؛ برای ثبت در پایگاه مرکزی وارد حساب شوید.";form.reset();document.getElementById("report-date").value=jalaliToday();document.getElementById("device-name").value=report.device_name;rows.replaceChildren();addRow();document.getElementById("jalali-calendar").hidden=true;updateTotals();renderReports(readReports(),remoteReportsCache);}catch{statusEl.textContent="فضای ذخیره‌سازی دستگاه کافی نیست؛ از اطلاعات نسخه پشتیبان تهیه کنید.";}
 });
 document.getElementById("report-date").value=jalaliToday();
