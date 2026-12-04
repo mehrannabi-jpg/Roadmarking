@@ -110,7 +110,19 @@ class ReportInput(BaseModel):
     white_received: float = Field(default=0, ge=0)
     yellow_opening: float = Field(default=0, ge=0)
     yellow_received: float = Field(default=0, ge=0)
+    # Supervisor-entered consumption totals belong to the report header, not operation rows.
+    white_consumed: float = Field(default=0, ge=0)
+    yellow_consumed: float = Field(default=0, ge=0)
     items: list[ItemInput] = Field(min_length=1)
+
+def calculate_marking_ratio(filled_parts: float, empty_parts: float) -> float:
+    total_parts = filled_parts + empty_parts
+    return filled_parts / total_parts if total_parts > 0 else 0.0
+
+
+def calculate_effective_length(length_m: float, filled_parts: float, empty_parts: float) -> float:
+    return length_m * calculate_marking_ratio(filled_parts, empty_parts)
+
 
 class LoginInput(BaseModel):
     username: str = Field(min_length=1, max_length=80)
@@ -281,6 +293,18 @@ def deactivate_operator(user_id: int, _: User = Depends(require_admin), db: Sess
     db.refresh(user)
     return user
 
+@app.get("/api/inventory/current")
+def current_inventory(_: User = Depends(get_current_user), db: Session = Depends(get_db)) -> dict:
+    latest = db.scalar(select(Report).order_by(Report.created_at.desc(), Report.id.desc()).limit(1))
+    if latest is None:
+        return {"white_balance": 0.0, "yellow_balance": 0.0, "created_at": None}
+    return {
+        "white_balance": latest.white_balance,
+        "yellow_balance": latest.yellow_balance,
+        "created_at": latest.created_at.isoformat(),
+    }
+
+
 @app.post("/api/reports", response_model=ReportOutput, status_code=201)
 def create_report(payload: ReportInput, user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> Report:
     if payload.client_id:
@@ -293,10 +317,13 @@ def create_report(payload: ReportInput, user: User = Depends(get_current_user), 
     previous = db.scalar(select(Report).order_by(Report.created_at.desc(), Report.id.desc()).limit(1))
     white_opening = previous.white_balance if previous else 0.0
     yellow_opening = previous.yellow_balance if previous else 0.0
-    ratios = [(item.filled_parts / (item.filled_parts + item.empty_parts)) if (item.filled_parts + item.empty_parts) > 0 else 0.0 for item in payload.items]
-    effective_lengths = [item.length_m * ratio for item, ratio in zip(payload.items, ratios)]
-    white_total = sum(length * item.white_rate_per_meter for length, item in zip(effective_lengths, payload.items))
-    yellow_total = sum(length * item.yellow_rate_per_meter for length, item in zip(effective_lengths, payload.items))
+    if any((item.filled_parts + item.empty_parts) <= 0 for item in payload.items):
+        raise HTTPException(status_code=422, detail="مجموع قسمت پر و خالی در هر ردیف باید بیشتر از صفر باشد")
+    ratios = [calculate_marking_ratio(item.filled_parts, item.empty_parts) for item in payload.items]
+    effective_lengths = [calculate_effective_length(item.length_m, item.filled_parts, item.empty_parts) for item in payload.items]
+    # Consumption is entered once by the supervisor in the report header.
+    white_total = payload.white_consumed
+    yellow_total = payload.yellow_consumed
     report = Report(
         client_id=payload.client_id, owner_user_id=user.id,
         report_date=payload.report_date, region=payload.region.strip(),
@@ -309,10 +336,10 @@ def create_report(payload: ReportInput, user: User = Depends(get_current_user), 
     )
     report.items = [ReportItem(
         address=item.address.strip(), marking_type=item.marking_type.strip(),
-        length_m=item.length_m, white_rate_per_meter=item.white_rate_per_meter,
-        yellow_rate_per_meter=item.yellow_rate_per_meter,
-        white_consumption=length * item.white_rate_per_meter,
-        yellow_consumption=length * item.yellow_rate_per_meter,
+        length_m=item.length_m, white_rate_per_meter=0,
+        yellow_rate_per_meter=0,
+        white_consumption=0,
+        yellow_consumption=0,
         filled_parts=item.filled_parts, empty_parts=item.empty_parts,
         fill_ratio=ratio, effective_length_m=length,
     ) for item, ratio, length in zip(payload.items, ratios, effective_lengths)]
