@@ -61,6 +61,8 @@ class ReportItem(Base):
     report_id: Mapped[int] = mapped_column(ForeignKey("reports.id", ondelete="CASCADE"))
     address: Mapped[str] = mapped_column(String(300))
     marking_type: Mapped[str] = mapped_column(String(120))
+    width_cm: Mapped[int] = mapped_column(Integer, default=15)
+    color: Mapped[str] = mapped_column(String(20), default="سفید")
     length_m: Mapped[float] = mapped_column(Float, default=0)
     line_count: Mapped[int] = mapped_column(Integer, default=1)
     total_length_m: Mapped[float] = mapped_column(Float, default=0)
@@ -98,11 +100,17 @@ with engine.begin() as connection:
         connection.execute(text("ALTER TABLE report_items ADD COLUMN line_count INTEGER NOT NULL DEFAULT 1"))
     if "total_length_m" not in item_columns:
         connection.execute(text("ALTER TABLE report_items ADD COLUMN total_length_m FLOAT NOT NULL DEFAULT 0"))
+    if "width_cm" not in item_columns:
+        connection.execute(text("ALTER TABLE report_items ADD COLUMN width_cm INTEGER NOT NULL DEFAULT 15"))
+    if "color" not in item_columns:
+        connection.execute(text("ALTER TABLE report_items ADD COLUMN color VARCHAR(20) NOT NULL DEFAULT 'سفید'"))
     connection.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_reports_client_id ON reports (client_id)"))
 
 class ItemInput(BaseModel):
     address: str = Field(min_length=1, max_length=300)
     marking_type: str = Field(min_length=1, max_length=120)
+    width_cm: int = Field(default=15, ge=15, le=20)
+    color: str = Field(default="سفید", pattern="^(سفید|زرد)$")
     length_m: float = Field(ge=0)
     line_count: int = Field(default=1, ge=1, le=10000)
     filled_parts: float = Field(default=1, ge=0)
@@ -156,6 +164,8 @@ class ItemOutput(BaseModel):
     id: int
     address: str
     marking_type: str
+    width_cm: int
+    color: str
     length_m: float
     line_count: int
     total_length_m: float
@@ -358,6 +368,7 @@ def create_report(payload: ReportInput, user: User = Depends(get_current_user), 
     )
     report.items = [ReportItem(
         address=item.address.strip(), marking_type=item.marking_type.strip(),
+        width_cm=item.width_cm, color=item.color,
         length_m=item.length_m, white_rate_per_meter=0,
         yellow_rate_per_meter=0,
         white_consumption=0,
