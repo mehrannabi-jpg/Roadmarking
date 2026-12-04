@@ -339,6 +339,16 @@ function renderReports(reports,remoteReports=[]){
   const actions=document.createElement("div");actions.className="report-actions";const preview=document.createElement("button");preview.type="button";preview.textContent="پیش‌نمایش چاپ";preview.addEventListener("click",()=>printReport(report,false));const pdf=document.createElement("button");pdf.type="button";pdf.textContent="خروجی PDF (A4)";pdf.addEventListener("click",()=>printReport(report,true));actions.append(preview,pdf);card.append(actions);target.append(card);
  });
 }
+function exportReportsExcel(){
+ const all=[...remoteReportsCache,...readReports()];
+ if(!all.length){statusEl.textContent="گزارشی برای خروجی گرفتن وجود ندارد.";return;}
+ const headers=["تاریخ شمسی","دستگاه","منطقه","اپراتور","کمک اپراتور","ناظر","موجودی قبلی سفید","دریافتی سفید","مصرف سفید","مانده سفید","موجودی قبلی زرد","دریافتی زرد","مصرف زرد","مانده زرد","آدرس","عرض سانتی‌متر","رنگ","نوع خط‌کشی","تعداد خط","متراژ هر خط","مجموع متراژ","قسمت پر","قسمت خالی","طول مفید","GPS ابتدای کار","GPS انتهای کار"];
+ const q=v=>'"'+String(v??'').replace(/"/g,'""')+'"';
+ const lines=[headers.map(q).join(',')];
+ all.forEach(report=>(report.items||[]).forEach(item=>lines.push([isoToJalali(report.report_date),report.device_name,report.region,report.operator,report.assistant_operator,report.supervisor_name,report.white_opening,report.white_received,report.white_consumed,report.white_balance,report.yellow_opening,report.yellow_received,report.yellow_consumed,report.yellow_balance,item.address,item.width_cm,item.color,item.marking_type,item.line_count,item.length_m,item.total_length_m??item.length_m*(item.line_count||1),item.filled_parts,item.empty_parts,item.effective_length_m,item.start_lat!=null&&item.start_lon!=null?item.start_lat+', '+item.start_lon:'',item.end_lat!=null&&item.end_lon!=null?item.end_lat+', '+item.end_lon:''].map(q).join(','))));
+ const blob=new Blob(['\uFEFF'+lines.join('\r\n')],{type:'text/csv;charset=utf-8'});
+ const url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download='گزارش-خط-کشی-'+jalaliToday().replaceAll('/','-')+'.csv';document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1500);statusEl.textContent='فایل سازگار با Excel آماده شد.';
+}
 async function loadReports(){
  const local=readReports();let remote=[];
  if(API_BASE&&navigator.onLine&&token()){try{const response=await fetch(API_BASE+"/api/reports",{headers:authHeaders()});if(response.status===401){logout();throw new Error("نشست پایان یافته؛ دوباره وارد شوید.");}if(!response.ok)throw new Error("دریافت گزارش‌ها ناموفق بود");remote=await response.json();remoteReportsCache=remote;await loadInventoryForDevice();updateOpeningBalances();}catch(error){statusEl.textContent=error.message||"گزارش‌های سرور دریافت نشدند.";}}
@@ -368,6 +378,8 @@ form.addEventListener("input",updateTotals);
 ["white-received","yellow-received","white-consumed","yellow-consumed"].forEach(id=>document.getElementById(id).addEventListener("input",updateTotals));
 document.getElementById("add-row").addEventListener("click",addRow);
 document.getElementById("refresh").addEventListener("click",loadReports);
+document.getElementById("export-excel").addEventListener("click",exportReportsExcel);
+document.getElementById("go-home").addEventListener("click",()=>{document.getElementById("report-form").scrollIntoView({behavior:"smooth",block:"start"});});
 document.getElementById("sync").addEventListener("click",syncReports);
 document.getElementById("device-name").addEventListener("change",loadInventoryForDevice);
 window.addEventListener("online",updateSyncStatus);window.addEventListener("offline",updateSyncStatus);
