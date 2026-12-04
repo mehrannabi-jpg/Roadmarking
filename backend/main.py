@@ -344,6 +344,8 @@ def create_report(payload: ReportInput, user: User = Depends(get_current_user), 
     previous = db.scalar(select(Report).where(Report.device_name == payload.device_name.strip()).order_by(Report.created_at.desc(), Report.id.desc()).limit(1))
     white_opening = previous.white_balance if previous else 0.0
     yellow_opening = previous.yellow_balance if previous else 0.0
+    if payload.white_consumed > white_opening + payload.white_received or payload.yellow_consumed > yellow_opening + payload.yellow_received:
+        raise HTTPException(status_code=422, detail="موجودی رنگ کافی نیست؛ مصرف نباید از موجودی قبلی به‌علاوه دریافتی بیشتر باشد")
     if any((item.filled_parts + item.empty_parts) <= 0 for item in payload.items):
         raise HTTPException(status_code=422, detail="مجموع قسمت پر و خالی در هر ردیف باید بیشتر از صفر باشد")
     ratios = [calculate_marking_ratio(item.filled_parts, item.empty_parts) for item in payload.items]
