@@ -106,8 +106,8 @@ with engine.begin() as connection:
         "thinner_balance": "ALTER TABLE reports ADD COLUMN thinner_balance FLOAT NOT NULL DEFAULT 0",
         "line_maintenance_team": "ALTER TABLE reports ADD COLUMN line_maintenance_team VARCHAR(120) NOT NULL DEFAULT ''",
         "line_maintenance_count": "ALTER TABLE reports ADD COLUMN line_maintenance_count INTEGER NOT NULL DEFAULT 0",
-        "vehicle_passenger": "ALTER TABLE reports ADD COLUMN vehicle_passenger BOOLEAN NOT NULL DEFAULT 0",
-        "vehicle_nissan": "ALTER TABLE reports ADD COLUMN vehicle_nissan BOOLEAN NOT NULL DEFAULT 0",
+        "vehicle_passenger": "ALTER TABLE reports ADD COLUMN vehicle_passenger BOOLEAN NOT NULL DEFAULT FALSE",
+        "vehicle_nissan": "ALTER TABLE reports ADD COLUMN vehicle_nissan BOOLEAN NOT NULL DEFAULT FALSE",
     }.items():
         if name not in columns:
             connection.execute(text(sql))
