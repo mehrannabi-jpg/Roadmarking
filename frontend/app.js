@@ -302,7 +302,36 @@ form.addEventListener("submit", async event => {
     if (API_BASE && navigator.onLine && token()) { await syncReports(); }
     else if (API_BASE && !token()) { statusEl.textContent = "گزارش روی گوشی ذخیره شد؛ برای ثبت در پایگاه مرکزی وارد حساب شوید."; }
     form.reset(); document.getElementById("report-date").value = jalaliToday();
-    rows.replaceChildren(); addRow(); updateAuthView(); loadReports(); updateOpeningBalances(); updateTotals();
+    rows.replaceChildren(); let calendarMonth = null;
+function renderJalaliCalendar() {
+  const box = document.getElementById("jalali-calendar");
+  const names = ["فروردین","اردیبهشت","خرداد","تیر","مرداد","شهریور","مهر","آبان","آذر","دی","بهمن","اسفند"];
+  const weekdays = ["ش","ی","د","س","چ","پ","ج"];
+  const year = calendarMonth.year, month = calendarMonth.month, days = [];
+  for (let day=1; day<=31; day++) { try { days.push({day,iso:jalaliToISO(year+"/"+month+"/"+day)}); } catch { break; } }
+  const offset = (new Date(days[0].iso+"T12:00:00").getDay()+1)%7;
+  const selected = document.getElementById("report-date").value.split(/[\\/-]/).map(Number);
+  let content = '<div class="calendar-head"><button type="button" data-cal="prev">‹</button><strong>' + names[month-1] + " " + fa(year) + '</strong><button type="button" data-cal="next">›</button></div><div class="calendar-grid">';
+  content += weekdays.map(x=>'<span class="weekday">' + x + '</span>').join("");
+  content += Array.from({length:offset},()=>"<span></span>").join("");
+  content += days.map(x=>'<button type="button" class="calendar-day ' + (selected[0]===year && selected[1]===month && selected[2]===x.day ? "selected" : "") + '" data-day="' + x.day + '">' + fa(x.day) + '</button>').join("");
+  box.innerHTML = content + "</div>";
+}
+document.getElementById("calendar-toggle").addEventListener("click", () => {
+  const box = document.getElementById("jalali-calendar");
+  const selected = document.getElementById("report-date").value.split(/[\\/-]/).map(Number);
+  const today = jalaliToday().split("/").map(Number);
+  const parts = selected.length===3 && selected[0] ? selected : today;
+  calendarMonth = {year:parts[0],month:parts[1]}; box.hidden = !box.hidden;
+  if (!box.hidden) renderJalaliCalendar();
+});
+document.getElementById("jalali-calendar").addEventListener("click", event => {
+  const action = event.target.dataset.cal;
+  if (action) { calendarMonth.month += action==="next" ? 1 : -1; if(calendarMonth.month>12){calendarMonth.month=1;calendarMonth.year++;} if(calendarMonth.month<1){calendarMonth.month=12;calendarMonth.year--;} renderJalaliCalendar(); return; }
+  const day = Number(event.target.dataset.day);
+  if (day) { document.getElementById("report-date").value = calendarMonth.year + "/" + String(calendarMonth.month).padStart(2,"0") + "/" + String(day).padStart(2,"0"); document.getElementById("jalali-calendar").hidden = true; }
+});
+addRow(); updateAuthView(); loadReports(); updateOpeningBalances(); updateTotals();
   } catch { statusEl.textContent = "فضای ذخیره‌سازی دستگاه کافی نیست؛ از اطلاعات نسخه پشتیبان تهیه کنید."; }
 });
 document.getElementById("report-date").value = jalaliToday();
