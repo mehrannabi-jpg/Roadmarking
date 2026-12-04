@@ -98,7 +98,12 @@ function calculate() {
   };
 }
 function updateOpeningBalances() {
-  const reports = [...readReports(), ...remoteReportsCache].sort((a, b) => Number(b.id || b.server_id || 0) - Number(a.id || a.server_id || 0));
+  const reports = [...readReports(), ...remoteReportsCache];
+  const savedAt = report => {
+    const timestamp = Date.parse(report.created_at || "");
+    return Number.isFinite(timestamp) && timestamp > 0 ? timestamp : Number(report.id || report.server_id || 0);
+  };
+  reports.sort((a, b) => savedAt(b) - savedAt(a));
   const latest = reports[0];
   document.getElementById("white-opening").value = latest ? Number(latest.white_balance || 0) : 0;
   document.getElementById("yellow-opening").value = latest ? Number(latest.yellow_balance || 0) : 0;
@@ -112,7 +117,7 @@ function updateTotals() {
   document.getElementById("yellow-balance").textContent = fa(number("#yellow-opening") + number("#yellow-received") - totals.yellow_consumed);
 }
 function showDetails(report) {
-  const lines = (report.items || []).map((item, i) => (i + 1) + ") " + item.address + " ـ " + item.marking_type + " ـ " + fa(item.length_m) + " متر ـ نسبت پر: " + fa((item.fill_ratio ?? ((item.filled_parts || 0) + (item.empty_parts || 0) > 0 ? (item.filled_parts || 0) / ((item.filled_parts || 0) + (item.empty_parts || 0)) : 0)) * 100) + "% ـ متراژ مؤثر: " + fa(item.effective_length_m ?? item.length_m) + " ـ مصرف سفید: " + fa(item.white_consumption) + " ـ مصرف زرد: " + fa(item.yellow_consumption)).join("\n");
+  const lines = (report.items || []).map((item, i) => (i + 1) + ") " + item.address + " ـ " + item.marking_type + " ـ " + fa(item.length_m) + " متر ـ نسبت پر: " + fa((item.fill_ratio ?? ((item.filled_parts || 0) + (item.empty_parts || 0) > 0 ? (item.filled_parts || 0) / ((item.filled_parts || 0) + (item.empty_parts || 0)) : 0)) * 100) + "% ـ متراژ مؤثر: " + fa(item.effective_length_m ?? item.length_m)).join("\n");
   alert("تاریخ: " + report.report_date + "\nمنطقه: " + report.region + "\nاپراتور: " + report.operator + "\nکمک‌اپراتور: " + (report.assistant_operator || "—") +
     "\n\nسفید (موجودی/دریافتی/مصرف/مانده): " + [report.white_opening, report.white_received, report.white_consumed, report.white_balance].map(fa).join(" / ") +
     "\nزرد (موجودی/دریافتی/مصرف/مانده): " + [report.yellow_opening, report.yellow_received, report.yellow_consumed, report.yellow_balance].map(fa).join(" / ") + "\n\nردیف‌ها:\n" + lines);
@@ -153,7 +158,7 @@ function updateSyncStatus() {
   else if (!token()) statusEl.textContent = "برای همگام‌سازی و دیدن گزارش‌های مرکزی وارد حساب شوید؛ ثبت آفلاین فعال است.";
   else if (pending) statusEl.textContent = fa(pending) + " گزارش در انتظار همگام‌سازی است.";
 }
-async function syncReports() {
+async async function syncReports() {
   if (!API_BASE || !token()) { statusEl.textContent = "برای همگام‌سازی ابتدا وارد حساب شوید."; return; }
   if (!navigator.onLine) { statusEl.textContent = "برای همگام‌سازی، اینترنت گوشی را وصل کنید."; return; }
   const reports = readReports(); let synced = 0;
@@ -196,7 +201,7 @@ window.addEventListener("offline", updateSyncStatus);
 form.addEventListener("submit", event => {
   event.preventDefault();
   const items = collectRows();
-  if (!items.length || items.some(item => !item.address || !item.marking_type)) { statusEl.textContent = "حداقل یک ردیف کامل وارد کنید."; return; }
+  if (!items.length || items.some(item => !item.address || !item.marking_type || item.filled_parts + item.empty_parts <= 0)) { statusEl.textContent = "حداقل یک ردیف کامل وارد کنید."; return; }
   const totals = calculate(), whiteOpening = number("#white-opening"), whiteReceived = number("#white-received");
   const yellowOpening = number("#yellow-opening"), yellowReceived = number("#yellow-received");
   const reports = readReports(), id = Date.now(), user = currentUser();
@@ -211,6 +216,7 @@ form.addEventListener("submit", event => {
     white_consumed: totals.white_consumed, white_balance: whiteOpening + whiteReceived - totals.white_consumed,
     yellow_opening: yellowOpening, yellow_received: yellowReceived,
     yellow_consumed: totals.yellow_consumed, yellow_balance: yellowOpening + yellowReceived - totals.yellow_consumed,
+    created_at: new Date().toISOString(),
     items: items.map(item => ({ ...item, white_rate_per_meter: 0, yellow_rate_per_meter: 0, white_consumption: 0, yellow_consumption: 0 }))
   };
   try {
