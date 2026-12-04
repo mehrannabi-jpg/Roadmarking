@@ -57,7 +57,7 @@
     </div>
     <div class="section-title rows-heading"><h3>ردیف‌های عملیات</h3><button type="button" class="button secondary" id="add-row">＋ افزودن ردیف</button></div>
     <div id="rows"></div>
-    <div class="totals operation-total"><div>جمع کل طول مفید خط‌کشی<strong id="effective-total">۰ متر</strong></div></div>
+    <div class="totals operation-total"><div>جمع کل طول مفید خط‌کشی<strong id="effective-total">۰ متر</strong></div><div>میانگین مصرف سفید<strong id="white-average">— گرم/متر</strong></div><div>میانگین مصرف زرد<strong id="yellow-average">— گرم/متر</strong></div></div>
     <div class="totals">
       <div>مصرف سفید<strong id="white-total">۰</strong></div><div>مانده سفید<strong id="white-balance">۰</strong></div>
       <div>مصرف زرد<strong id="yellow-total">۰</strong></div><div>مانده زرد<strong id="yellow-balance">۰</strong></div>
@@ -71,6 +71,8 @@
 </main>
 <template id="row-template"><div class="operation-row">
 <label class="wide">آدرس محل<input class="address" required placeholder="آدرس یا محدوده اجرای کار"></label>
+<label>عرض خط‌کشی<select class="width-cm" required><option value="15">۱۵ سانتی‌متر</option><option value="20">۲۰ سانتی‌متر</option></select></label>
+<label>فام رنگ<select class="line-color" required><option value="سفید">سفید</option><option value="زرد">زرد</option></select></label>
 <label>نوع خط‌کشی<select class="marking-type" required><option value="ممتد">ممتد</option><option value="منقطع">منقطع</option><option value="کرکره‌ای">کرکره‌ای</option></select></label>
 <label>تعداد خط<input class="line-count" type="number" min="1" step="1" value="1" required></label>
 <label>متراژ هر خط (متر)<input class="length" type="number" min="0" step="0.01" value="0" required></label>
