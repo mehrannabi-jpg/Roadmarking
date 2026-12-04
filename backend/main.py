@@ -40,6 +40,7 @@ class Report(Base):
     owner_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
     report_date: Mapped[date] = mapped_column(Date, index=True)
     region: Mapped[str] = mapped_column(String(100))
+    device_name: Mapped[str] = mapped_column(String(120), default="")
     operator: Mapped[str] = mapped_column(String(120))
     assistant_operator: Mapped[str] = mapped_column(String(120), default="")
     supervisor_name: Mapped[str] = mapped_column(String(120), default="")
@@ -78,6 +79,8 @@ with engine.begin() as connection:
         connection.execute(text("ALTER TABLE reports ADD COLUMN client_id VARCHAR(80)"))
     if "owner_user_id" not in columns:
         connection.execute(text("ALTER TABLE reports ADD COLUMN owner_user_id INTEGER"))
+    if "device_name" not in columns:
+        connection.execute(text("ALTER TABLE reports ADD COLUMN device_name VARCHAR(120) NOT NULL DEFAULT ''"))
     if "supervisor_name" not in columns:
         connection.execute(text("ALTER TABLE reports ADD COLUMN supervisor_name VARCHAR(120) NOT NULL DEFAULT ''"))
     item_columns = {column["name"] for column in inspect(engine).get_columns("report_items")}
@@ -104,6 +107,7 @@ class ReportInput(BaseModel):
     client_id: str | None = Field(default=None, max_length=80)
     report_date: date
     region: str = Field(min_length=1, max_length=100)
+    device_name: str = Field(default="ثبت نشده", min_length=1, max_length=120)
     operator: str = Field(min_length=1, max_length=120)
     assistant_operator: str = Field(default="", max_length=120)
     white_opening: float = Field(default=0, ge=0)
@@ -160,6 +164,7 @@ class ReportOutput(BaseModel):
     id: int
     report_date: date
     region: str
+    device_name: str
     operator: str
     assistant_operator: str
     supervisor_name: str
@@ -327,7 +332,7 @@ def create_report(payload: ReportInput, user: User = Depends(get_current_user), 
     report = Report(
         client_id=payload.client_id, owner_user_id=user.id,
         report_date=payload.report_date, region=payload.region.strip(),
-        operator=user.display_name, assistant_operator=payload.assistant_operator.strip(),
+        device_name=payload.device_name.strip(), operator=user.display_name, assistant_operator=payload.assistant_operator.strip(),
         supervisor_name=user.display_name,
         white_opening=white_opening, white_received=payload.white_received,
         white_consumed=white_total, white_balance=white_opening + payload.white_received - white_total,

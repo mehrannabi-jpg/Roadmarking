@@ -10,7 +10,30 @@ let remoteReportsCache = [];
 let remoteInventoryCache = null;
 const number = (selector, root = document) => Number(root.querySelector(selector)?.value || 0);
 const fa = value => new Intl.NumberFormat("fa-IR", { maximumFractionDigits: 2 }).format(value);
-const localDate = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
+const jalaliToday = () => {
+  const parts = new Intl.DateTimeFormat("en-u-ca-persian", { year:"numeric", month:"2-digit", day:"2-digit" }).formatToParts(new Date());
+  const get = type => parts.find(p => p.type === type)?.value || "";
+  return get("year") + "/" + get("month") + "/" + get("day");
+};
+function jalaliToISO(value) {
+  const digits = value.replace(/[۰-۹]/g, d => "۰۱۲۳۴۵۶۷۸۹".indexOf(d)).replace(/[٠-٩]/g, d => "٠١٢٣٤٥٦٧٨٩".indexOf(d));
+  const m = digits.trim().match(/^(\d{4})[\/-](\d{1,2})[\/-](\d{1,2})$/);
+  if (!m) throw new Error("تاریخ را به شکل سال/ماه/روز شمسی وارد کنید.");
+  const wanted = m.slice(1).map(Number);
+  const start = new Date(wanted[0] + 621, 2, 15);
+  for (let offset=-35; offset<370; offset++) {
+    const d = new Date(start); d.setDate(start.getDate()+offset);
+    const p = new Intl.DateTimeFormat("en-u-ca-persian", {year:"numeric",month:"numeric",day:"numeric"}).formatToParts(d);
+    const get = t => Number(p.find(x=>x.type===t)?.value);
+    if (get("year")===wanted[0] && get("month")===wanted[1] && get("day")===wanted[2]) return d.toISOString().slice(0,10);
+  }
+  throw new Error("تاریخ شمسی واردشده معتبر نیست.");
+}
+function isoToJalali(value) {
+  if (!value) return "";
+  const d = new Date(value + "T12:00:00");
+  return new Intl.DateTimeFormat("fa-IR-u-ca-persian", {year:"numeric",month:"2-digit",day:"2-digit"}).format(d);
+}
 const readReports = () => { try { const data = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]"); return Array.isArray(data) ? data : []; } catch { return []; } };
 const saveReports = reports => localStorage.setItem(STORAGE_KEY, JSON.stringify(reports));
 const token = () => sessionStorage.getItem(TOKEN_KEY) || "";
@@ -78,19 +101,32 @@ async function createOperator(event) {
 function addRow() {
   const fragment = template.content.cloneNode(true);
   fragment.querySelector(".remove-row").addEventListener("click", event => { event.currentTarget.closest(".operation-row").remove(); updateTotals(); });
+  const type = fragment.querySelector(".marking-type");
+  const filled = fragment.querySelector(".filled-parts"), empty = fragment.querySelector(".empty-parts");
+  const toggleParts = () => {
+    const continuous = type.value === "ممتد";
+    [filled, empty].forEach(input => { input.disabled = continuous; if (continuous) input.value = input === filled ? "1" : "0"; });
+    updateTotals();
+  };
+  type.addEventListener("change", toggleParts);
   fragment.querySelectorAll("input").forEach(input => input.addEventListener("input", updateTotals));
+  toggleParts();
   rows.appendChild(fragment); updateTotals();
 }
 function collectRows() {
-  return [...rows.querySelectorAll(".operation-row")].map(row => ({
-    address: row.querySelector(".address").value.trim(),
-    marking_type: row.querySelector(".marking-type").value.trim(),
-    length_m: number(".length", row),
-    filled_parts: number(".filled-parts", row),
-    empty_parts: number(".empty-parts", row),
-    fill_ratio: (number(".filled-parts", row) + number(".empty-parts", row)) > 0 ? number(".filled-parts", row) / (number(".filled-parts", row) + number(".empty-parts", row)) : 0,
-    effective_length_m: number(".length", row) * ((number(".filled-parts", row) + number(".empty-parts", row)) > 0 ? number(".filled-parts", row) / (number(".filled-parts", row) + number(".empty-parts", row)) : 0)
-  }));
+  return [...rows.querySelectorAll(".operation-row")].map(row => {
+    const continuous = row.querySelector(".marking-type").value === "ممتد";
+    const filled = continuous ? 1 : number(".filled-parts", row);
+    const empty = continuous ? 0 : number(".empty-parts", row);
+    const ratio = filled + empty > 0 ? filled / (filled + empty) : 0;
+    return {
+      address: row.querySelector(".address").value.trim(),
+      marking_type: row.querySelector(".marking-type").value,
+      length_m: number(".length", row),
+      filled_parts: filled, empty_parts: empty,
+      fill_ratio: ratio, effective_length_m: number(".length", row) * ratio
+    };
+  });
 }
 function calculate() {
   return {
@@ -133,14 +169,26 @@ function renderReports(reports, remoteReports = []) {
   const target = document.getElementById("reports"); target.replaceChildren();
   const all = [...remoteReports, ...reports];
   if (!all.length) { target.innerHTML = '<p class="muted">هنوز گزارشی ثبت نشده است.</p>'; return; }
-  all.sort((a, b) => b.report_date.localeCompare(a.report_date) || String(b.id).localeCompare(String(a.id))).forEach(report => {
-    const card = document.createElement("div"); card.className = "report-card";
-    const info = document.createElement("div"), title = document.createElement("strong"), detail = document.createElement("p");
-    title.textContent = "گزارش منطقه " + report.region + " ـ " + report.report_date;
-    detail.textContent = "اپراتور: " + report.operator + " | ناظر: " + (report.supervisor_name || "—") + " | ردیف‌ها: " + (report.items || []).length + " | مانده سفید: " + fa(report.white_balance) + " | مانده زرد: " + fa(report.yellow_balance);
-    info.append(title, detail);
-    const button = document.createElement("button"); button.textContent = "جزئیات"; button.addEventListener("click", () => showDetails(report));
-    card.append(info, button); target.append(card);
+  all.sort((a,b) => String(b.created_at || b.report_date).localeCompare(String(a.created_at || a.report_date))).forEach(report => {
+    const card = document.createElement("article"); card.className = "report-card";
+    const title = document.createElement("h3");
+    title.textContent = "دستگاه: " + (report.device_name || "—") + " | منطقه " + report.region + " | " + isoToJalali(report.report_date);
+    card.append(title);
+    const meta = document.createElement("p");
+    meta.textContent = "اپراتور: " + report.operator + " | کمک‌اپراتور: " + (report.assistant_operator || "—") + " | ناظر: " + (report.supervisor_name || "—");
+    card.append(meta);
+    const stock = document.createElement("p");
+    stock.textContent = "سفید ـ قبلی: " + fa(report.white_opening) + "، دریافتی: " + fa(report.white_received) + "، مصرف: " + fa(report.white_consumed) + "، مانده: " + fa(report.white_balance) + " | زرد ـ قبلی: " + fa(report.yellow_opening) + "، دریافتی: " + fa(report.yellow_received) + "، مصرف: " + fa(report.yellow_consumed) + "، مانده: " + fa(report.yellow_balance);
+    card.append(stock);
+    const table = document.createElement("table"); table.className = "report-table";
+    table.innerHTML = "<thead><tr><th>ردیف</th><th>آدرس</th><th>نوع خط‌کشی</th><th>متراژ کل</th><th>پر</th><th>خالی</th><th>متراژ مفید</th></tr></thead>";
+    const tbody = document.createElement("tbody");
+    (report.items || []).forEach((item,i) => {
+      const tr = document.createElement("tr");
+      [fa(i+1),item.address,item.marking_type,fa(item.length_m),item.marking_type==="ممتد"?"—":fa(item.filled_parts),item.marking_type==="ممتد"?"—":fa(item.empty_parts),fa(item.effective_length_m ?? item.length_m)].forEach(value => { const td=document.createElement("td"); td.textContent=value; tr.append(td); });
+      tbody.append(tr);
+    });
+    table.append(tbody); card.append(table); target.append(card);
   });
 }
 async function loadReports() {
@@ -175,7 +223,7 @@ async function syncReports() {
     if (report.synced) continue;
     const clientId = report.client_id || ("local-" + report.id);
     const payload = {
-      client_id: clientId, report_date: report.report_date, region: report.region, operator: report.operator,
+      client_id: clientId, report_date: report.report_date, region: report.region, device_name: report.device_name || "ثبت نشده", operator: report.operator,
       assistant_operator: report.assistant_operator || "", white_received: report.white_received,
       yellow_received: report.yellow_received, white_consumed: report.white_consumed, yellow_consumed: report.yellow_consumed,
       items: report.items.map(({ address, marking_type, length_m, filled_parts, empty_parts }) => ({ address, marking_type, length_m, filled_parts, empty_parts }))
@@ -210,13 +258,14 @@ window.addEventListener("offline", updateSyncStatus);
 form.addEventListener("submit", event => {
   event.preventDefault();
   const items = collectRows();
-  if (!items.length || items.some(item => !item.address || !item.marking_type || item.filled_parts + item.empty_parts <= 0)) { statusEl.textContent = "حداقل یک ردیف کامل وارد کنید."; return; }
+  if (!items.length || !document.getElementById("device-name").value.trim() || items.some(item => !item.address || !item.marking_type || item.filled_parts + item.empty_parts <= 0)) { statusEl.textContent = "حداقل یک ردیف کامل وارد کنید."; return; }
   const totals = calculate(), whiteOpening = number("#white-opening"), whiteReceived = number("#white-received");
   const yellowOpening = number("#yellow-opening"), yellowReceived = number("#yellow-received");
   const reports = readReports(), id = Date.now(), user = currentUser();
   const report = {
     id, client_id: "local-" + id, synced: false,
-    report_date: document.getElementById("report-date").value,
+    report_date: jalaliToISO(document.getElementById("report-date").value),
+    device_name: document.getElementById("device-name").value.trim(),
     region: document.getElementById("region").value.trim(),
     operator: user ? user.display_name : document.getElementById("operator").value.trim(),
     assistant_operator: document.getElementById("assistant").value.trim(),
@@ -231,9 +280,9 @@ form.addEventListener("submit", event => {
   try {
     reports.push(report); saveReports(reports);
     statusEl.textContent = "گزارش روی این گوشی ذخیره شد؛ برای انتقال به پایگاه مرکزی وارد حساب شوید و همگام‌سازی کنید.";
-    form.reset(); document.getElementById("report-date").value = localDate();
+    form.reset(); document.getElementById("report-date").value = jalaliToday();
     rows.replaceChildren(); addRow(); updateAuthView(); loadReports(); updateOpeningBalances(); updateTotals();
   } catch { statusEl.textContent = "فضای ذخیره‌سازی دستگاه کافی نیست؛ از اطلاعات نسخه پشتیبان تهیه کنید."; }
 });
-document.getElementById("report-date").value = localDate();
+document.getElementById("report-date").value = jalaliToday();
 addRow(); updateAuthView(); loadReports();
