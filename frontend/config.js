@@ -1,3 +1,3 @@
-// Set this to the deployed HTTPS API address after the server is secured and deployed.
-// Example: window.ROADMARKING_API_URL = "https://your-api.example.com";
-window.ROADMARKING_API_URL = "";
+// Production API endpoint for the Roadmarking server.
+// Keep credentials and secret keys out of this client-side file.
+window.ROADMARKING_API_URL = "https://87.107.190.44";
