@@ -10,7 +10,30 @@ let remoteReportsCache = [];
 let remoteInventoryCache = null;
 const number = (selector, root = document) => Number(root.querySelector(selector)?.value || 0);
 const fa = value => new Intl.NumberFormat("fa-IR", { maximumFractionDigits: 2 }).format(value);
-const localDate = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
+const jalaliToday = () => {
+  const parts = new Intl.DateTimeFormat("en-u-ca-persian", { year:"numeric", month:"2-digit", day:"2-digit" }).formatToParts(new Date());
+  const get = type => parts.find(p => p.type === type)?.value || "";
+  return get("year") + "/" + get("month") + "/" + get("day");
+};
+function jalaliToISO(value) {
+  const digits = value.replace(/[۰-۹]/g, d => "۰۱۲۳۴۵۶۷۸۹".indexOf(d)).replace(/[٠-٩]/g, d => "٠١٢٣٤٥٦٧٨٩".indexOf(d));
+  const m = digits.trim().match(/^(\\d{4})[\\/-](\\d{1,2})[\\/-](\\d{1,2})$/);
+  if (!m) throw new Error("تاریخ را به شکل سال/ماه/روز شمسی وارد کنید.");
+  const wanted = m.slice(1).map(Number);
+  const start = new Date(wanted[0] + 621, 2, 15);
+  for (let offset=-35; offset<370; offset++) {
+    const d = new Date(start); d.setDate(start.getDate()+offset);
+    const p = new Intl.DateTimeFormat("en-u-ca-persian", {year:"numeric",month:"numeric",day:"numeric"}).formatToParts(d);
+    const get = t => Number(p.find(x=>x.type===t)?.value);
+    if (get("year")===wanted[0] && get("month")===wanted[1] && get("day")===wanted[2]) return d.toISOString().slice(0,10);
+  }
+  throw new Error("تاریخ شمسی واردشده معتبر نیست.");
+}
+function isoToJalali(value) {
+  if (!value) return "";
+  const d = new Date(value + "T12:00:00");
+  return new Intl.DateTimeFormat("fa-IR-u-ca-persian", {year:"numeric",month:"2-digit",day:"2-digit"}).format(d);
+}
 const readReports = () => { try { const data = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]"); return Array.isArray(data) ? data : []; } catch { return []; } };
 const saveReports = reports => localStorage.setItem(STORAGE_KEY, JSON.stringify(reports));
 const token = () => sessionStorage.getItem(TOKEN_KEY) || "";
@@ -210,13 +233,13 @@ window.addEventListener("offline", updateSyncStatus);
 form.addEventListener("submit", event => {
   event.preventDefault();
   const items = collectRows();
-  if (!items.length || items.some(item => !item.address || !item.marking_type || item.filled_parts + item.empty_parts <= 0)) { statusEl.textContent = "حداقل یک ردیف کامل وارد کنید."; return; }
+  if (!items.length || !document.getElementById("device-name").value.trim() || items.some(item => !item.address || !item.marking_type || item.filled_parts + item.empty_parts <= 0)) { statusEl.textContent = "حداقل یک ردیف کامل وارد کنید."; return; }
   const totals = calculate(), whiteOpening = number("#white-opening"), whiteReceived = number("#white-received");
   const yellowOpening = number("#yellow-opening"), yellowReceived = number("#yellow-received");
   const reports = readReports(), id = Date.now(), user = currentUser();
   const report = {
     id, client_id: "local-" + id, synced: false,
-    report_date: document.getElementById("report-date").value,
+    report_date: jalaliToISO(document.getElementById("report-date").value),\n    device_name: document.getElementById("device-name").value.trim(),
     region: document.getElementById("region").value.trim(),
     operator: user ? user.display_name : document.getElementById("operator").value.trim(),
     assistant_operator: document.getElementById("assistant").value.trim(),
@@ -231,9 +254,9 @@ form.addEventListener("submit", event => {
   try {
     reports.push(report); saveReports(reports);
     statusEl.textContent = "گزارش روی این گوشی ذخیره شد؛ برای انتقال به پایگاه مرکزی وارد حساب شوید و همگام‌سازی کنید.";
-    form.reset(); document.getElementById("report-date").value = localDate();
+    form.reset(); document.getElementById("report-date").value = jalaliToday();
     rows.replaceChildren(); addRow(); updateAuthView(); loadReports(); updateOpeningBalances(); updateTotals();
   } catch { statusEl.textContent = "فضای ذخیره‌سازی دستگاه کافی نیست؛ از اطلاعات نسخه پشتیبان تهیه کنید."; }
 });
-document.getElementById("report-date").value = localDate();
+document.getElementById("report-date").value = jalaliToday();
 addRow(); updateAuthView(); loadReports();
