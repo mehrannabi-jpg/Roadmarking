@@ -25,6 +25,10 @@ function updateAuthView() {
   const operatorInput = document.getElementById("operator");
   if (user) { operatorInput.value = user.display_name; operatorInput.readOnly = true; }
   else operatorInput.readOnly = false;
+  const supervisorInput = document.getElementById("supervisor");
+  supervisorInput.value = user ? user.display_name : "";
+  supervisorInput.readOnly = true;
+  supervisorInput.placeholder = user ? "" : "برای ثبت نام ناظر وارد سامانه شوید";
   updateSyncStatus();
 }
 async function login(event) {
@@ -111,7 +115,7 @@ function renderReports(reports, remoteReports = []) {
     const card = document.createElement("div"); card.className = "report-card";
     const info = document.createElement("div"), title = document.createElement("strong"), detail = document.createElement("p");
     title.textContent = "گزارش منطقه " + report.region + " ـ " + report.report_date;
-    detail.textContent = "اپراتور: " + report.operator + " | ردیف‌ها: " + (report.items || []).length + " | مانده سفید: " + fa(report.white_balance) + " | مانده زرد: " + fa(report.yellow_balance);
+    detail.textContent = "اپراتور: " + report.operator + " | ناظر: " + (report.supervisor_name || "—") + " | ردیف‌ها: " + (report.items || []).length + " | مانده سفید: " + fa(report.white_balance) + " | مانده زرد: " + fa(report.yellow_balance);
     info.append(title, detail);
     const button = document.createElement("button"); button.textContent = "جزئیات"; button.addEventListener("click", () => showDetails(report));
     card.append(info, button); target.append(card);
@@ -186,6 +190,7 @@ form.addEventListener("submit", event => {
     region: document.getElementById("region").value.trim(),
     operator: user ? user.display_name : document.getElementById("operator").value.trim(),
     assistant_operator: document.getElementById("assistant").value.trim(),
+    supervisor_name: user ? user.display_name : "",
     white_opening: whiteOpening, white_received: whiteReceived,
     white_consumed: totals.white_consumed, white_balance: whiteOpening + whiteReceived - totals.white_consumed,
     yellow_opening: yellowOpening, yellow_received: yellowReceived,
@@ -196,7 +201,7 @@ form.addEventListener("submit", event => {
     reports.push(report); saveReports(reports);
     statusEl.textContent = "گزارش روی این گوشی ذخیره شد؛ برای انتقال به پایگاه مرکزی وارد حساب شوید و همگام‌سازی کنید.";
     form.reset(); document.getElementById("report-date").value = localDate();
-    rows.replaceChildren(); addRow(); loadReports(); updateTotals();
+    rows.replaceChildren(); addRow(); updateAuthView(); loadReports(); updateTotals();
   } catch { statusEl.textContent = "فضای ذخیره‌سازی دستگاه کافی نیست؛ از اطلاعات نسخه پشتیبان تهیه کنید."; }
 });
 document.getElementById("report-date").value = localDate();
