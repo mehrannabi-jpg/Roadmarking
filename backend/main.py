@@ -62,6 +62,8 @@ class ReportItem(Base):
     address: Mapped[str] = mapped_column(String(300))
     marking_type: Mapped[str] = mapped_column(String(120))
     length_m: Mapped[float] = mapped_column(Float, default=0)
+    line_count: Mapped[int] = mapped_column(Integer, default=1)
+    total_length_m: Mapped[float] = mapped_column(Float, default=0)
     white_rate_per_meter: Mapped[float] = mapped_column(Float, default=0)
     yellow_rate_per_meter: Mapped[float] = mapped_column(Float, default=0)
     white_consumption: Mapped[float] = mapped_column(Float, default=0)
@@ -92,12 +94,17 @@ with engine.begin() as connection:
         connection.execute(text("ALTER TABLE report_items ADD COLUMN fill_ratio FLOAT NOT NULL DEFAULT 1"))
     if "effective_length_m" not in item_columns:
         connection.execute(text("ALTER TABLE report_items ADD COLUMN effective_length_m FLOAT NOT NULL DEFAULT 0"))
+    if "line_count" not in item_columns:
+        connection.execute(text("ALTER TABLE report_items ADD COLUMN line_count INTEGER NOT NULL DEFAULT 1"))
+    if "total_length_m" not in item_columns:
+        connection.execute(text("ALTER TABLE report_items ADD COLUMN total_length_m FLOAT NOT NULL DEFAULT 0"))
     connection.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_reports_client_id ON reports (client_id)"))
 
 class ItemInput(BaseModel):
     address: str = Field(min_length=1, max_length=300)
     marking_type: str = Field(min_length=1, max_length=120)
     length_m: float = Field(ge=0)
+    line_count: int = Field(default=1, ge=1, le=10000)
     filled_parts: float = Field(default=1, ge=0)
     empty_parts: float = Field(default=0, ge=0)
     white_rate_per_meter: float = Field(default=0, ge=0)
@@ -150,6 +157,8 @@ class ItemOutput(BaseModel):
     address: str
     marking_type: str
     length_m: float
+    line_count: int
+    total_length_m: float
     white_rate_per_meter: float
     yellow_rate_per_meter: float
     white_consumption: float
@@ -325,7 +334,12 @@ def create_report(payload: ReportInput, user: User = Depends(get_current_user), 
     if any((item.filled_parts + item.empty_parts) <= 0 for item in payload.items):
         raise HTTPException(status_code=422, detail="مجموع قسمت پر و خالی در هر ردیف باید بیشتر از صفر باشد")
     ratios = [calculate_marking_ratio(item.filled_parts, item.empty_parts) for item in payload.items]
-    effective_lengths = [calculate_effective_length(item.length_m, item.filled_parts, item.empty_parts) for item in payload.items]
+    normalized_parts = [(1.0, 0.0) if item.marking_type.strip() == "ممتد" else (item.filled_parts, item.empty_parts) for item in payload.items]
+    if any((filled + empty) <= 0 for filled, empty in normalized_parts):
+        raise HTTPException(status_code=422, detail="مجموع قسمت پر و خالی در هر ردیف باید بیشتر از صفر باشد")
+    ratios = [calculate_marking_ratio(filled, empty) for filled, empty in normalized_parts]
+    total_lengths = [item.length_m * item.line_count for item in payload.items]
+    effective_lengths = [total * ratio for total, ratio in zip(total_lengths, ratios)]
     # Consumption is entered once by the supervisor in the report header.
     white_total = payload.white_consumed
     yellow_total = payload.yellow_consumed
@@ -345,9 +359,10 @@ def create_report(payload: ReportInput, user: User = Depends(get_current_user), 
         yellow_rate_per_meter=0,
         white_consumption=0,
         yellow_consumption=0,
-        filled_parts=item.filled_parts, empty_parts=item.empty_parts,
-        fill_ratio=ratio, effective_length_m=length,
-    ) for item, ratio, length in zip(payload.items, ratios, effective_lengths)]
+        line_count=item.line_count, total_length_m=total,
+        filled_parts=parts[0], empty_parts=parts[1],
+        fill_ratio=ratio, effective_length_m=effective,
+    ) for item, parts, ratio, total, effective in zip(payload.items, normalized_parts, ratios, total_lengths, effective_lengths)]
     db.add(report)
     db.commit()
     db.refresh(report)
