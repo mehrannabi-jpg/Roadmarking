@@ -223,7 +223,7 @@ async function syncReports() {
     if (report.synced) continue;
     const clientId = report.client_id || ("local-" + report.id);
     const payload = {
-      client_id: clientId, report_date: report.report_date, region: report.region, operator: report.operator,
+      client_id: clientId, report_date: report.report_date, region: report.region, device_name: report.device_name || "ثبت نشده", operator: report.operator,
       assistant_operator: report.assistant_operator || "", white_received: report.white_received,
       yellow_received: report.yellow_received, white_consumed: report.white_consumed, yellow_consumed: report.yellow_consumed,
       items: report.items.map(({ address, marking_type, length_m, filled_parts, empty_parts }) => ({ address, marking_type, length_m, filled_parts, empty_parts }))
