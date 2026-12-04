@@ -107,6 +107,7 @@ function addRow() {
   };
   type.addEventListener("change", toggleParts);
   fragment.querySelectorAll("input").forEach(input => input.addEventListener("input", updateTotals));
+  fragment.querySelectorAll("select").forEach(select => select.addEventListener("change", updateTotals));
   toggleParts();
   rows.appendChild(fragment); updateTotals();
 }
