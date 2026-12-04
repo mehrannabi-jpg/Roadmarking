@@ -107,7 +107,7 @@ class ReportInput(BaseModel):
     client_id: str | None = Field(default=None, max_length=80)
     report_date: date
     region: str = Field(min_length=1, max_length=100)
-    device_name: str = Field(min_length=1, max_length=120)
+    device_name: str = Field(default="ثبت نشده", min_length=1, max_length=120)
     operator: str = Field(min_length=1, max_length=120)
     assistant_operator: str = Field(default="", max_length=120)
     white_opening: float = Field(default=0, ge=0)
