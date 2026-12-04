@@ -206,6 +206,21 @@ async function loadReports() {
   }
   renderReports(local, remote); updateSyncStatus();
 }
+async function loadInventoryForDevice() {
+  const device = document.getElementById("device-name").value.trim();
+  remoteInventoryCache = null;
+  updateOpeningBalances();
+  if (!API_BASE || !navigator.onLine || !token() || !device) return;
+  try {
+    const response = await fetch(API_BASE + "/api/inventory/current?device_name=" + encodeURIComponent(device), { headers: authHeaders() });
+    if (!response.ok) return;
+    const inventory = await response.json();
+    if (document.getElementById("device-name").value.trim() === device) {
+      remoteInventoryCache = inventory;
+      updateTotals();
+    }
+  } catch { /* local inventory remains available offline */ }
+}
 function updateSyncStatus() {
   const pending = readReports().filter(report => !report.synced).length;
   const syncButton = document.getElementById("sync");
