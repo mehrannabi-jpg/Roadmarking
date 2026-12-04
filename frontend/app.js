@@ -158,7 +158,7 @@ function updateSyncStatus() {
   else if (!token()) statusEl.textContent = "برای همگام‌سازی و دیدن گزارش‌های مرکزی وارد حساب شوید؛ ثبت آفلاین فعال است.";
   else if (pending) statusEl.textContent = fa(pending) + " گزارش در انتظار همگام‌سازی است.";
 }
-async async function syncReports() {
+async function syncReports() {
   if (!API_BASE || !token()) { statusEl.textContent = "برای همگام‌سازی ابتدا وارد حساب شوید."; return; }
   if (!navigator.onLine) { statusEl.textContent = "برای همگام‌سازی، اینترنت گوشی را وصل کنید."; return; }
   const reports = readReports(); let synced = 0;
