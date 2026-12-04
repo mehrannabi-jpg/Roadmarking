@@ -1,4 +1,5 @@
 name: Validate application
+# Updated after fixing the JavaScript async declaration.
 
 on:
   push:
