@@ -115,6 +115,15 @@ class ReportInput(BaseModel):
     yellow_consumed: float = Field(default=0, ge=0)
     items: list[ItemInput] = Field(min_length=1)
 
+def calculate_marking_ratio(filled_parts: float, empty_parts: float) -> float:
+    total_parts = filled_parts + empty_parts
+    return filled_parts / total_parts if total_parts > 0 else 0.0
+
+
+def calculate_effective_length(length_m: float, filled_parts: float, empty_parts: float) -> float:
+    return length_m * calculate_marking_ratio(filled_parts, empty_parts)
+
+
 class LoginInput(BaseModel):
     username: str = Field(min_length=1, max_length=80)
     password: str = Field(min_length=8, max_length=200)
@@ -298,8 +307,8 @@ def create_report(payload: ReportInput, user: User = Depends(get_current_user), 
     yellow_opening = previous.yellow_balance if previous else 0.0
     if any((item.filled_parts + item.empty_parts) <= 0 for item in payload.items):
         raise HTTPException(status_code=422, detail="مجموع قسمت پر و خالی در هر ردیف باید بیشتر از صفر باشد")
-    ratios = [item.filled_parts / (item.filled_parts + item.empty_parts) for item in payload.items]
-    effective_lengths = [item.length_m * ratio for item, ratio in zip(payload.items, ratios)]
+    ratios = [calculate_marking_ratio(item.filled_parts, item.empty_parts) for item in payload.items]
+    effective_lengths = [calculate_effective_length(item.length_m, item.filled_parts, item.empty_parts) for item in payload.items]
     # Consumption is entered once by the supervisor in the report header.
     white_total = payload.white_consumed
     yellow_total = payload.yellow_consumed
