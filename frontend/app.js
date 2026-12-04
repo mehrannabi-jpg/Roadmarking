@@ -123,8 +123,10 @@ function collectRows() {
       address: row.querySelector(".address").value.trim(),
       marking_type: row.querySelector(".marking-type").value,
       length_m: number(".length", row),
+      line_count: Math.max(1, Math.floor(number(".line-count", row))),
+      total_length_m: number(".length", row) * Math.max(1, Math.floor(number(".line-count", row))),
       filled_parts: filled, empty_parts: empty,
-      fill_ratio: ratio, effective_length_m: number(".length", row) * ratio
+      fill_ratio: ratio, effective_length_m: number(".length", row) * Math.max(1, Math.floor(number(".line-count", row))) * ratio
     };
   });
 }
@@ -181,11 +183,11 @@ function renderReports(reports, remoteReports = []) {
     stock.textContent = "سفید ـ قبلی: " + fa(report.white_opening) + "، دریافتی: " + fa(report.white_received) + "، مصرف: " + fa(report.white_consumed) + "، مانده: " + fa(report.white_balance) + " | زرد ـ قبلی: " + fa(report.yellow_opening) + "، دریافتی: " + fa(report.yellow_received) + "، مصرف: " + fa(report.yellow_consumed) + "، مانده: " + fa(report.yellow_balance);
     card.append(stock);
     const table = document.createElement("table"); table.className = "report-table";
-    table.innerHTML = "<thead><tr><th>ردیف</th><th>آدرس</th><th>نوع خط‌کشی</th><th>متراژ کل</th><th>پر</th><th>خالی</th><th>متراژ مفید</th></tr></thead>";
+    table.innerHTML = "<thead><tr><th>ردیف</th><th>آدرس</th><th>نوع خط‌کشی</th><th>تعداد خط</th><th>متراژ هر خط</th><th>مجموع متراژ</th><th>پر</th><th>خالی</th><th>طول مفید</th></tr></thead>";
     const tbody = document.createElement("tbody");
     (report.items || []).forEach((item,i) => {
       const tr = document.createElement("tr");
-      [fa(i+1),item.address,item.marking_type,fa(item.length_m),item.marking_type==="ممتد"?"—":fa(item.filled_parts),item.marking_type==="ممتد"?"—":fa(item.empty_parts),fa(item.effective_length_m ?? item.length_m)].forEach(value => { const td=document.createElement("td"); td.textContent=value; tr.append(td); });
+      [fa(i+1),item.address,item.marking_type,fa(item.line_count ?? 1),fa(item.length_m),fa(item.total_length_m ?? item.length_m * (item.line_count ?? 1)),item.marking_type==="ممتد"?"—":fa(item.filled_parts),item.marking_type==="ممتد"?"—":fa(item.empty_parts),fa(item.effective_length_m ?? (item.total_length_m ?? item.length_m * (item.line_count ?? 1)))].forEach(value => { const td=document.createElement("td"); td.textContent=value; tr.append(td); });
       tbody.append(tr);
     });
     table.append(tbody); card.append(table); target.append(card);
@@ -226,15 +228,16 @@ async function syncReports() {
       client_id: clientId, report_date: report.report_date, region: report.region, device_name: report.device_name || "ثبت نشده", operator: report.operator,
       assistant_operator: report.assistant_operator || "", white_received: report.white_received,
       yellow_received: report.yellow_received, white_consumed: report.white_consumed, yellow_consumed: report.yellow_consumed,
-      items: report.items.map(({ address, marking_type, length_m, filled_parts, empty_parts }) => ({ address, marking_type, length_m, filled_parts, empty_parts }))
+      items: report.items.map(({ address, marking_type, length_m, line_count, filled_parts, empty_parts }) => ({ address, marking_type, length_m, line_count: line_count || 1, filled_parts, empty_parts }))
     };
     try {
       const response = await fetch(API_BASE + "/api/reports", {
         method: "POST", headers: authHeaders({ "Content-Type": "application/json" }), body: JSON.stringify(payload)
       });
       if (response.status === 401) { logout(); throw new Error("نشست پایان یافته؛ دوباره وارد شوید."); }
-      if (!response.ok) throw new Error("sync failed");
-      const saved = await response.json();
+      const responseData = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(responseData.detail || `ثبت در سرور ناموفق بود (${response.status})`);
+      const saved = responseData;
       report.synced = true; report.server_id = saved.id; report.client_id = clientId;
       synced++; saveReports(reports);
     } catch (error) { statusEl.textContent = error.message || "همگام‌سازی کامل نشد؛ اطلاعات روی گوشی محفوظ است."; break; }
@@ -255,10 +258,12 @@ document.getElementById("refresh").addEventListener("click", loadReports);
 document.getElementById("sync").addEventListener("click", syncReports);
 window.addEventListener("online", updateSyncStatus);
 window.addEventListener("offline", updateSyncStatus);
-form.addEventListener("submit", event => {
+form.addEventListener("submit", async event => {
   event.preventDefault();
-  const items = collectRows();
-  if (!items.length || !document.getElementById("device-name").value.trim() || items.some(item => !item.address || !item.marking_type || item.filled_parts + item.empty_parts <= 0)) { statusEl.textContent = "حداقل یک ردیف کامل وارد کنید."; return; }
+  let items;
+  try { items = collectRows(); jalaliToISO(document.getElementById("report-date").value); }
+  catch (error) { statusEl.textContent = error.message || "تاریخ شمسی معتبر نیست."; return; }
+  if (!items.length || !document.getElementById("device-name").value.trim() || items.some(item => !item.address || !item.marking_type || (item.marking_type !== "ممتد" && item.filled_parts + item.empty_parts <= 0))) { statusEl.textContent = "حداقل یک ردیف کامل وارد کنید."; return; }
   const totals = calculate(), whiteOpening = number("#white-opening"), whiteReceived = number("#white-received");
   const yellowOpening = number("#yellow-opening"), yellowReceived = number("#yellow-received");
   const reports = readReports(), id = Date.now(), user = currentUser();
@@ -279,7 +284,9 @@ form.addEventListener("submit", event => {
   };
   try {
     reports.push(report); saveReports(reports);
-    statusEl.textContent = "گزارش روی این گوشی ذخیره شد؛ برای انتقال به پایگاه مرکزی وارد حساب شوید و همگام‌سازی کنید.";
+    statusEl.textContent = "گزارش روی گوشی ذخیره شد.";
+    if (API_BASE && navigator.onLine && token()) { await syncReports(); }
+    else if (API_BASE && !token()) { statusEl.textContent = "گزارش روی گوشی ذخیره شد؛ برای ثبت در پایگاه مرکزی وارد حساب شوید."; }
     form.reset(); document.getElementById("report-date").value = jalaliToday();
     rows.replaceChildren(); addRow(); updateAuthView(); loadReports(); updateOpeningBalances(); updateTotals();
   } catch { statusEl.textContent = "فضای ذخیره‌سازی دستگاه کافی نیست؛ از اطلاعات نسخه پشتیبان تهیه کنید."; }
