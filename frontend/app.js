@@ -98,6 +98,7 @@ async function createOperator(event) {
 function addRow() {
   const fragment = template.content.cloneNode(true);
   fragment.querySelector(".remove-row").addEventListener("click", event => { event.currentTarget.closest(".operation-row").remove(); updateTotals(); });
+  fragment.querySelectorAll(".gps-button").forEach(button=>button.addEventListener("click",()=>{const row=button.closest(".operation-row"),kind=button.dataset.gps,input=row.querySelector(kind==="start"?".gps-start":".gps-end");if(!navigator.geolocation){statusEl.textContent="مرورگر گوشی از GPS پشتیبانی نمی‌کند.";return;}button.disabled=true;button.textContent="در حال دریافت";navigator.geolocation.getCurrentPosition(position=>{const lat=position.coords.latitude,lon=position.coords.longitude;input.value=lat.toFixed(6)+", "+lon.toFixed(6);row.dataset[kind+"Lat"]=String(lat);row.dataset[kind+"Lon"]=String(lon);button.disabled=false;button.textContent="موقعیت";statusEl.textContent="موقعیت GPS ثبت شد.";},error=>{button.disabled=false;button.textContent="موقعیت";statusEl.textContent=error.code===1?"دسترسی موقعیت مکانی را از تنظیمات مرورگر مجاز کنید.":"دریافت GPS ناموفق بود؛ GPS گوشی را بررسی کنید.";},{enableHighAccuracy:true,timeout:20000,maximumAge:0});}));
   const type = fragment.querySelector(".marking-type");
   const filled = fragment.querySelector(".filled-parts"), empty = fragment.querySelector(".empty-parts");
   const toggleParts = () => {
@@ -119,6 +120,8 @@ function collectRows() {
     const ratio = filled + empty > 0 ? filled / (filled + empty) : 0;
     return {
       address: row.querySelector(".address").value.trim(),
+      start_lat: row.dataset.startLat?Number(row.dataset.startLat):null, start_lon: row.dataset.startLon?Number(row.dataset.startLon):null,
+      end_lat: row.dataset.endLat?Number(row.dataset.endLat):null, end_lon: row.dataset.endLon?Number(row.dataset.endLon):null,
       width_cm: Number(row.querySelector(".width-cm").value),
       color: row.querySelector(".line-color").value,
       marking_type: row.querySelector(".marking-type").value,
@@ -249,10 +252,11 @@ async function syncReports() {
     if (report.synced) continue;
     const clientId = report.client_id || ("local-" + report.id);
     const payload = {
+      supervisor_name: report.supervisor_name || "",
       client_id: clientId, report_date: report.report_date, region: report.region, device_name: report.device_name || "ثبت نشده", operator: report.operator,
       assistant_operator: report.assistant_operator || "", white_received: report.white_received,
       yellow_received: report.yellow_received, white_consumed: report.white_consumed, yellow_consumed: report.yellow_consumed,
-      items: report.items.map(({ address, marking_type, length_m, line_count, filled_parts, empty_parts }) => ({ address, marking_type, length_m, line_count: line_count || 1, filled_parts, empty_parts }))
+      items: report.items.map(({ address, start_lat, start_lon, end_lat, end_lon, width_cm, color, marking_type, length_m, line_count, filled_parts, empty_parts }) => ({ address, start_lat, start_lon, end_lat, end_lon, width_cm:width_cm||15, color:color||"سفید", marking_type, length_m, line_count: line_count || 1, filled_parts, empty_parts }))
     };
     try {
       const response = await fetch(API_BASE + "/api/reports", {
@@ -372,9 +376,9 @@ form.addEventListener("submit",async event=>{
  const colorInputs=["white-received","white-consumed","yellow-received","yellow-consumed"].map(id=>number("#"+id));
  if(colorInputs.some(value=>!Number.isFinite(value)||value<0)){statusEl.textContent="مقدار رنگ (دریافتی و مصرف) نمی‌تواند منفی باشد.";return;}
  if(number("#white-opening")+number("#white-received")-number("#white-consumed")<0||number("#yellow-opening")+number("#yellow-received")-number("#yellow-consumed")<0){statusEl.textContent="موجودی رنگ کافی نیست؛ مصرف نباید از موجودی قبلی به‌علاوه دریافتی بیشتر باشد.";return;}
- if(!items.length||!document.getElementById("device-name").value||!document.getElementById("operator").value||items.some(item=>!item.address||!item.marking_type||![15,20].includes(item.width_cm)||!["سفید","زرد"].includes(item.color)||(item.marking_type!=="ممتد"&&item.filled_parts+item.empty_parts<=0))){statusEl.textContent="حداقل یک ردیف کامل و اطلاعات اصلی گزارش را وارد کنید.";return;}
+ if(!items.length||!document.getElementById("device-name").value||!document.getElementById("operator").value||!document.getElementById("supervisor").value||items.some(item=>!item.address||!item.marking_type||![15,20].includes(item.width_cm)||!["سفید","زرد"].includes(item.color)||(item.marking_type!=="ممتد"&&item.filled_parts+item.empty_parts<=0))){statusEl.textContent="حداقل یک ردیف کامل و اطلاعات اصلی گزارش را وارد کنید.";return;}
  const totals=calculate(),whiteOpening=number("#white-opening"),whiteReceived=number("#white-received"),yellowOpening=number("#yellow-opening"),yellowReceived=number("#yellow-received"),reports=readReports(),id=Date.now(),user=currentUser();
- const report={id,client_id:"local-"+id,synced:false,report_date:jalaliToISO(document.getElementById("report-date").value),device_name:document.getElementById("device-name").value,region:document.getElementById("region").value.trim(),operator:document.getElementById("operator").value,assistant_operator:document.getElementById("assistant").value,supervisor_name:user?user.display_name:"",white_opening:whiteOpening,white_received:whiteReceived,white_consumed:totals.white_consumed,white_balance:whiteOpening+whiteReceived-totals.white_consumed,yellow_opening:yellowOpening,yellow_received:yellowReceived,yellow_consumed:totals.yellow_consumed,yellow_balance:yellowOpening+yellowReceived-totals.yellow_consumed,created_at:new Date().toISOString(),items:items.map(item=>({...item,white_rate_per_meter:0,yellow_rate_per_meter:0,white_consumption:0,yellow_consumption:0}))};
+ const report={id,client_id:"local-"+id,synced:false,report_date:jalaliToISO(document.getElementById("report-date").value),device_name:document.getElementById("device-name").value,region:document.getElementById("region").value.trim(),operator:document.getElementById("operator").value,assistant_operator:document.getElementById("assistant").value,supervisor_name:document.getElementById("supervisor").value,white_opening:whiteOpening,white_received:whiteReceived,white_consumed:totals.white_consumed,white_balance:whiteOpening+whiteReceived-totals.white_consumed,yellow_opening:yellowOpening,yellow_received:yellowReceived,yellow_consumed:totals.yellow_consumed,yellow_balance:yellowOpening+yellowReceived-totals.yellow_consumed,created_at:new Date().toISOString(),items:items.map(item=>({...item,white_rate_per_meter:0,yellow_rate_per_meter:0,white_consumption:0,yellow_consumption:0}))};
  try{reports.push(report);saveReports(reports);statusEl.textContent="گزارش روی گوشی ذخیره شد.";if(API_BASE&&navigator.onLine&&token())await syncReports();else if(API_BASE&&!token())statusEl.textContent="گزارش روی گوشی ذخیره شد؛ برای ثبت در پایگاه مرکزی وارد حساب شوید.";form.reset();document.getElementById("report-date").value=jalaliToday();document.getElementById("device-name").value=report.device_name;rows.replaceChildren();addRow();document.getElementById("jalali-calendar").hidden=true;updateTotals();renderReports(readReports(),remoteReportsCache);}catch{statusEl.textContent="فضای ذخیره‌سازی دستگاه کافی نیست؛ از اطلاعات نسخه پشتیبان تهیه کنید.";}
 });
 document.getElementById("report-date").value=jalaliToday();
