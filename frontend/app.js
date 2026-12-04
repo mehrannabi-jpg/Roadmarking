@@ -17,7 +17,7 @@ const jalaliToday = () => {
 };
 function jalaliToISO(value) {
   const digits = value.replace(/[۰-۹]/g, d => "۰۱۲۳۴۵۶۷۸۹".indexOf(d)).replace(/[٠-٩]/g, d => "٠١٢٣٤٥٦٧٨٩".indexOf(d));
-  const m = digits.trim().match(/^(\\d{4})[\\/-](\\d{1,2})[\\/-](\\d{1,2})$/);
+  const m = digits.trim().match(/^(\d{4})[\/-](\d{1,2})[\/-](\d{1,2})$/);
   if (!m) throw new Error("تاریخ را به شکل سال/ماه/روز شمسی وارد کنید.");
   const wanted = m.slice(1).map(Number);
   const start = new Date(wanted[0] + 621, 2, 15);
@@ -264,7 +264,8 @@ form.addEventListener("submit", event => {
   const reports = readReports(), id = Date.now(), user = currentUser();
   const report = {
     id, client_id: "local-" + id, synced: false,
-    report_date: jalaliToISO(document.getElementById("report-date").value),\n    device_name: document.getElementById("device-name").value.trim(),
+    report_date: jalaliToISO(document.getElementById("report-date").value),
+    device_name: document.getElementById("device-name").value.trim(),
     region: document.getElementById("region").value.trim(),
     operator: user ? user.display_name : document.getElementById("operator").value.trim(),
     assistant_operator: document.getElementById("assistant").value.trim(),
