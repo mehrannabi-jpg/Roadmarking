@@ -63,6 +63,10 @@ class ReportItem(Base):
     marking_type: Mapped[str] = mapped_column(String(120))
     width_cm: Mapped[int] = mapped_column(Integer, default=15)
     color: Mapped[str] = mapped_column(String(20), default="سفید")
+    start_lat: Mapped[float | None] = mapped_column(Float, nullable=True)
+    start_lon: Mapped[float | None] = mapped_column(Float, nullable=True)
+    end_lat: Mapped[float | None] = mapped_column(Float, nullable=True)
+    end_lon: Mapped[float | None] = mapped_column(Float, nullable=True)
     length_m: Mapped[float] = mapped_column(Float, default=0)
     line_count: Mapped[int] = mapped_column(Integer, default=1)
     total_length_m: Mapped[float] = mapped_column(Float, default=0)
@@ -104,6 +108,9 @@ with engine.begin() as connection:
         connection.execute(text("ALTER TABLE report_items ADD COLUMN width_cm INTEGER NOT NULL DEFAULT 15"))
     if "color" not in item_columns:
         connection.execute(text("ALTER TABLE report_items ADD COLUMN color VARCHAR(20) NOT NULL DEFAULT 'سفید'"))
+    for gps_column in ("start_lat", "start_lon", "end_lat", "end_lon"):
+        if gps_column not in item_columns:
+            connection.execute(text(f"ALTER TABLE report_items ADD COLUMN {gps_column} FLOAT"))
     connection.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_reports_client_id ON reports (client_id)"))
 
 class ItemInput(BaseModel):
@@ -111,6 +118,10 @@ class ItemInput(BaseModel):
     marking_type: str = Field(min_length=1, max_length=120)
     width_cm: int = Field(default=15, ge=15, le=20)
     color: str = Field(default="سفید", pattern="^(سفید|زرد)$")
+    start_lat: float | None = Field(default=None, ge=-90, le=90)
+    start_lon: float | None = Field(default=None, ge=-180, le=180)
+    end_lat: float | None = Field(default=None, ge=-90, le=90)
+    end_lon: float | None = Field(default=None, ge=-180, le=180)
     length_m: float = Field(ge=0)
     line_count: int = Field(default=1, ge=1, le=10000)
     filled_parts: float = Field(default=1, ge=0)
@@ -125,6 +136,7 @@ class ReportInput(BaseModel):
     device_name: str = Field(default="ثبت نشده", min_length=1, max_length=120)
     operator: str = Field(min_length=1, max_length=120)
     assistant_operator: str = Field(default="", max_length=120)
+    supervisor_name: str = Field(default="", max_length=120)
     white_opening: float = Field(default=0, ge=0)
     white_received: float = Field(default=0, ge=0)
     yellow_opening: float = Field(default=0, ge=0)
@@ -166,6 +178,10 @@ class ItemOutput(BaseModel):
     marking_type: str
     width_cm: int
     color: str
+    start_lat: float | None
+    start_lon: float | None
+    end_lat: float | None
+    end_lon: float | None
     length_m: float
     line_count: int
     total_length_m: float
@@ -362,7 +378,7 @@ def create_report(payload: ReportInput, user: User = Depends(get_current_user), 
         client_id=payload.client_id, owner_user_id=user.id,
         report_date=payload.report_date, region=payload.region.strip(),
         device_name=payload.device_name.strip(), operator=payload.operator.strip(), assistant_operator=payload.assistant_operator.strip(),
-        supervisor_name=user.display_name,
+        supervisor_name=payload.supervisor_name.strip() or user.display_name,
         white_opening=white_opening, white_received=payload.white_received,
         white_consumed=white_total, white_balance=white_opening + payload.white_received - white_total,
         yellow_opening=yellow_opening, yellow_received=payload.yellow_received,
@@ -371,6 +387,7 @@ def create_report(payload: ReportInput, user: User = Depends(get_current_user), 
     report.items = [ReportItem(
         address=item.address.strip(), marking_type=item.marking_type.strip(),
         width_cm=item.width_cm, color=item.color,
+        start_lat=item.start_lat, start_lon=item.start_lon, end_lat=item.end_lat, end_lon=item.end_lon,
         length_m=item.length_m, white_rate_per_meter=0,
         yellow_rate_per_meter=0,
         white_consumption=0,
