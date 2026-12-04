@@ -40,7 +40,7 @@
   <form id="report-form">
     <div class="grid four">
       <label class="date-label">تاریخ شمسی گزارش<div class="date-field"><input id="report-date" type="text" inputmode="numeric" placeholder="۱۴۰۵/۰۹/۱۳" required readonly><button id="calendar-toggle" class="calendar-toggle" type="button" aria-label="انتخاب تاریخ">▦</button></div><div id="jalali-calendar" class="jalali-calendar" hidden></div></label>
-      <label>نام دستگاه<input id="device-name" required placeholder="نام دستگاه خط‌کشی"></label>
+      <label>دستگاه خط‌کشی<select id="device-name" required><option value="">انتخاب دستگاه</option><option>هیوندا ۱</option><option>هیوندا ۲</option><option>هیوندا ۳</option><option>هیوندا ۴</option><option>هیوندا ۵</option><option>هافمن</option><option>ایرلس</option></select></label>
       <label>شماره منطقه<input id="region" required placeholder="مثلاً ۳"></label>
       <label>نام اپراتور<select id="operator" required><option value="">انتخاب اپراتور</option><option>مجید خداکرمی</option><option>وحید عارف پور</option><option>مهدی هدهدی</option><option>عماد عمادی</option><option>مختار داوودی</option></select></label>
       <label>نام کمک‌اپراتور<select id="assistant"><option value="">انتخاب کمک‌اپراتور</option><option>علی اکبر قاریان</option><option>پویا رفیعی نژاد</option><option>میثم نقی زاده</option><option>زهیر رئیسیان</option></select></label>
@@ -57,6 +57,7 @@
     </div>
     <div class="section-title rows-heading"><h3>ردیف‌های عملیات</h3><button type="button" class="button secondary" id="add-row">＋ افزودن ردیف</button></div>
     <div id="rows"></div>
+    <div class="totals operation-total"><div>جمع کل طول مفید خط‌کشی<strong id="effective-total">۰ متر</strong></div></div>
     <div class="totals">
       <div>مصرف سفید<strong id="white-total">۰</strong></div><div>مانده سفید<strong id="white-balance">۰</strong></div>
       <div>مصرف زرد<strong id="yellow-total">۰</strong></div><div>مانده زرد<strong id="yellow-balance">۰</strong></div>
