@@ -14,8 +14,9 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import Date, DateTime, Float, ForeignKey, Integer, String, create_engine, select, inspect, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship, sessionmaker
 
-DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./roadmarking.db")
-APP_SECRET_KEY = os.getenv("APP_SECRET_KEY", "")
+DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./roadmarking-demo.db" if os.getenv("ROADMARKING_DEMO") == "1" else "sqlite:///./roadmarking.db")
+DEMO_MODE = os.getenv("ROADMARKING_DEMO", "") == "1"
+APP_SECRET_KEY = os.getenv("APP_SECRET_KEY", "") or (secrets.token_urlsafe(48) if DEMO_MODE else "")
 TOKEN_HOURS = int(os.getenv("TOKEN_HOURS", "12"))
 connect_args = {"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {}
 engine = create_engine(DATABASE_URL, connect_args=connect_args, pool_pre_ping=True)
@@ -183,7 +184,7 @@ def calculate_effective_length(length_m: float, filled_parts: float, empty_parts
 
 class LoginInput(BaseModel):
     username: str = Field(min_length=1, max_length=80)
-    password: str = Field(min_length=8, max_length=200)
+    password: str = Field(min_length=1, max_length=200)
 
 class OperatorInput(BaseModel):
     role: str = Field(default="operator", pattern="^(admin|manager|supervisor|operator|warehouse|viewer)$")
@@ -316,8 +317,10 @@ def require_admin(user: User = Depends(get_current_user)) -> User:
     return user
 
 def bootstrap_admin(db: Session) -> None:
-    username = os.getenv("ADMIN_USERNAME", "").strip()
-    password = os.getenv("ADMIN_PASSWORD", "")
+    username = os.getenv("ADMIN_USERNAME", "admin" if DEMO_MODE else "").strip()
+    password = os.getenv("ADMIN_PASSWORD", "admin" if DEMO_MODE else "")
+    if not DEMO_MODE and password and len(password) < 10:
+        raise RuntimeError("ADMIN_PASSWORD must contain at least 10 characters outside demo mode")
     display_name = os.getenv("ADMIN_DISPLAY_NAME", "مدیر سامانه").strip()
     if not username or not password:
         return
@@ -480,3 +483,10 @@ def update_account(user_id: int, payload: AccountUpdate, admin: User = Depends(r
     db.commit()
     db.refresh(account)
     return account
+
+
+from pathlib import Path
+from fastapi.staticfiles import StaticFiles
+frontend_dir = Path(__file__).resolve().parent.parent / "frontend"
+if frontend_dir.is_dir():
+    app.mount("/", StaticFiles(directory=str(frontend_dir), html=True), name="frontend")
