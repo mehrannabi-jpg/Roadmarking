@@ -5,7 +5,7 @@ const form = document.getElementById("report-form");
 const rows = document.getElementById("rows");
 const template = document.getElementById("row-template");
 const statusEl = document.getElementById("status");
-const API_BASE = (window.ROADMARKING_API_URL || "").replace(/\/$/, "");
+const API_BASE = (window.ROADMARKING_API_URL || (location.protocol === "https:" || location.protocol === "http:" ? location.origin : "")).replace(/\/$/, "");
 let remoteReportsCache = [];
 let remoteInventoryCache = null;
 const number = (selector, root = document) => Number(root.querySelector(selector)?.value || 0);
@@ -34,23 +34,23 @@ function isoToJalali(value) {
   const d = new Date(value + "T12:00:00");
   return new Intl.DateTimeFormat("fa-IR-u-ca-persian", {year:"numeric",month:"2-digit",day:"2-digit"}).format(d);
 }
-const readReports = () => { try { const data = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]"); return Array.isArray(data) ? data : []; } catch { return []; } };
-const saveReports = reports => localStorage.setItem(STORAGE_KEY, JSON.stringify(reports));
+const readReports = () => { try { const data = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]"); const u=currentUser(); return Array.isArray(data)&&u ? data.filter(r=>r.owner_user_id===u.id || (u.role==="admin" && r.owner_user_id==null)) : []; } catch { return []; } };
+const saveReports = reports => { const u=currentUser(); if(!u) throw Error("Login required"); const old=JSON.parse(localStorage.getItem(STORAGE_KEY)||"[]"); localStorage.setItem(STORAGE_KEY,JSON.stringify([...old.filter(r=>r.owner_user_id!==u.id && !(u.role==="admin"&&r.owner_user_id==null)),...reports.map(r=>({...r,owner_user_id:r.owner_user_id??u.id}))])); };
 const token = () => sessionStorage.getItem(TOKEN_KEY) || "";
 const currentUser = () => { try { return JSON.parse(sessionStorage.getItem(USER_KEY) || "null"); } catch { return null; } };
 const authHeaders = extra => ({ ...(extra || {}), ...(token() ? { Authorization: "Bearer " + token() } : {}) });
 
 function updateAuthView() {
   const user = currentUser();
-  document.getElementById("login-panel").hidden = !!user || !API_BASE;
+  document.getElementById("login-panel").hidden = !!user;
   document.getElementById("session-panel").hidden = !user;
-  document.getElementById("app-panels").hidden = false;
-  document.getElementById("session-name").textContent = user ? user.display_name + " (" + (user.role === "admin" ? "مدیر" : "اپراتور") + ")" : "حالت آفلاین";
+  document.getElementById("app-panels").hidden = !user;
+  document.getElementById("session-name").textContent = user ? user.display_name + " (" + (roleNames[user.role]||user.role) + ")" : ""; form.closest("section").hidden=!!user&&!["admin","operator","manager","supervisor"].includes(user.role);
   document.getElementById("admin-panel").hidden = !user || user.role !== "admin";
   const supervisorInput = document.getElementById("supervisor");
   supervisorInput.readOnly = false;
   supervisorInput.placeholder = "";
-  updateSyncStatus();
+  updateSyncStatus(); if(user?.role==="admin") loadUsers(); else document.getElementById("user-list").replaceChildren();
 }
 async function login(event) {
   event.preventDefault();
@@ -74,7 +74,7 @@ async function login(event) {
 }
 function logout() {
   sessionStorage.removeItem(TOKEN_KEY); sessionStorage.removeItem(USER_KEY);
-  updateAuthView(); renderReports(readReports()); statusEl.textContent = "از حساب خارج شدید؛ ثبت آفلاین همچنان فعال است.";
+  remoteReportsCache=[]; remoteInventoryCache=null; form.reset(); rows.replaceChildren(); addRow(); document.getElementById("report-date").value=jalaliToday(); updateAuthView(); renderReports([]); document.getElementById("login-message").textContent="از حساب خارج شدید.";
 }
 async function createOperator(event) {
   event.preventDefault();
@@ -85,19 +85,19 @@ async function createOperator(event) {
       body: JSON.stringify({
         username: document.getElementById("new-username").value.trim(),
         display_name: document.getElementById("new-display-name").value.trim(),
-        password: document.getElementById("new-password").value
+        password: document.getElementById("new-password").value, role:document.getElementById("new-role").value
       })
     });
     const data = await response.json();
     if (!response.ok) throw new Error(data.detail || "ساخت حساب انجام نشد");
     message.textContent = "حساب اپراتور ساخته شد: " + data.display_name;
-    document.getElementById("operator-form").reset();
+    document.getElementById("operator-form").reset(); await loadUsers();
   } catch (error) { message.textContent = error.message || "خطا در ساخت حساب"; }
 }
 function addRow() {
   const fragment = template.content.cloneNode(true);
   fragment.querySelector(".remove-row").addEventListener("click", event => { event.currentTarget.closest(".operation-row").remove(); updateTotals(); });
-  fragment.querySelectorAll(".gps-button").forEach(button=>button.addEventListener("click",()=>{const row=button.closest(".operation-row"),kind=button.dataset.gps,input=row.querySelector(kind==="start"?".gps-start":".gps-end");if(!navigator.geolocation){statusEl.textContent="مرورگر گوشی از GPS پشتیبانی نمی‌کند.";return;}button.disabled=true;button.textContent="در حال دریافت";navigator.geolocation.getCurrentPosition(position=>{const lat=position.coords.latitude,lon=position.coords.longitude;input.value=lat.toFixed(6)+", "+lon.toFixed(6);row.dataset[kind+"Lat"]=String(lat);row.dataset[kind+"Lon"]=String(lon);let mapLink=row.querySelector(".gps-map-"+kind);if(!mapLink){mapLink=document.createElement("a");mapLink.className="gps-map-link gps-map-"+kind;mapLink.target="_blank";mapLink.rel="noopener";input.parentElement.insertAdjacentElement("afterend",mapLink);}mapLink.href="https://www.google.com/maps?q="+encodeURIComponent(lat+","+lon);mapLink.textContent="نمایش موقعیت در گوگل‌مپ";button.disabled=false;button.textContent="ثبت GPS";statusEl.textContent="مختصات GPS گوشی ثبت شد؛ برای مشاهده روی نقشه، لینک گوگل‌مپ را بزنید.";},error=>{button.disabled=false;button.textContent="ثبت GPS";statusEl.textContent=error.code===1?"دسترسی موقعیت مکانی را از تنظیمات مرورگر مجاز کنید.":"دریافت GPS ناموفق بود؛ GPS گوشی را بررسی کنید.";},{enableHighAccuracy:true,timeout:20000,maximumAge:0});}));
+  fragment.querySelectorAll(".gps-button").forEach(button=>button.addEventListener("click",()=>chooseMapPoint(button.closest(".operation-row"),button.dataset.gps)));
   const type = fragment.querySelector(".marking-type");
   const filled = fragment.querySelector(".filled-parts"), empty = fragment.querySelector(".empty-parts");
   const toggleParts = () => {
@@ -184,119 +184,6 @@ function showDetails(report) {
     "\n\nسفید (موجودی/دریافتی/مصرف/مانده): " + [report.white_opening, report.white_received, report.white_consumed, report.white_balance].map(fa).join(" / ") +
     "\nزرد (موجودی/دریافتی/مصرف/مانده): " + [report.yellow_opening, report.yellow_received, report.yellow_consumed, report.yellow_balance].map(fa).join(" / ") + "\n\nردیف‌ها:\n" + lines);
 }
-function renderReports(reports, remoteReports = []) {
-  const target = document.getElementById("reports"); target.replaceChildren();
-  const all = [...remoteReports, ...reports];
-  if (!all.length) { target.innerHTML = '<p class="muted">هنوز گزارشی ثبت نشده است.</p>'; return; }
-  all.sort((a,b) => String(b.created_at || b.report_date).localeCompare(String(a.created_at || a.report_date))).forEach(report => {
-    const card = document.createElement("article"); card.className = "report-card";
-    const title = document.createElement("h3");
-    title.textContent = "دستگاه: " + (report.device_name || "—") + " | منطقه " + report.region + " | " + isoToJalali(report.report_date);
-    card.append(title);
-    const meta = document.createElement("p");
-    meta.textContent = "اپراتور: " + report.operator + " | کمک‌اپراتور: " + (report.assistant_operator || "—") + " | ناظر: " + (report.supervisor_name || "—") + " | اکیپ خط‌نگهدار: " + (report.line_maintenance_team || "—") + " | تعداد نفرات: " + (report.line_maintenance_count || "—") + " | خودرو: " + [report.vehicle_passenger?"سواری":"",report.vehicle_nissan?"نیسان":""].filter(Boolean).join("، ");
-    card.append(meta);
-    const stock = document.createElement("p");
-    stock.textContent = "سفید ـ قبلی: " + fa(report.white_opening) + "، دریافتی: " + fa(report.white_received) + "، مصرف: " + fa(report.white_consumed) + "، مانده: " + fa(report.white_balance) + " | زرد ـ قبلی: " + fa(report.yellow_opening) + "، دریافتی: " + fa(report.yellow_received) + "، مصرف: " + fa(report.yellow_consumed) + "، مانده: " + fa(report.yellow_balance) + " | تینر ـ قبلی: " + fa(report.thinner_opening) + "، دریافتی: " + fa(report.thinner_received) + "، مصرف: " + fa(report.thinner_consumed) + "، مانده: " + fa(report.thinner_balance);
-    card.append(stock);
-    const table = document.createElement("table"); table.className = "report-table";
-    table.innerHTML = "<thead><tr><th>ردیف</th><th>آدرس</th><th>نوع خط‌کشی</th><th>تعداد خط</th><th>متراژ هر خط</th><th>مجموع متراژ</th><th>پر</th><th>خالی</th><th>طول مفید</th><th>GPS ابتدا</th><th>GPS انتها</th></tr></thead>";
-    const tbody = document.createElement("tbody");
-    (report.items || []).forEach((item,i) => {
-      const tr = document.createElement("tr");
-      [fa(i+1),item.address,item.marking_type,fa(item.line_count ?? 1),fa(item.length_m),fa(item.total_length_m ?? item.length_m * (item.line_count ?? 1)),item.marking_type==="ممتد"?"—":fa(item.filled_parts),item.marking_type==="ممتد"?"—":fa(item.empty_parts),fa(item.effective_length_m ?? (item.total_length_m ?? item.length_m * (item.line_count ?? 1)))].forEach(value => { const td=document.createElement("td"); td.textContent=value; tr.append(td); });
-      tbody.append(tr);
-    });
-    table.append(tbody); card.append(table); target.append(card);
-  });
-}
-async function loadReports() {
-  const local = readReports(); let remote = [];
-  if (API_BASE && navigator.onLine && token()) {
-    try {
-      const response = await fetch(API_BASE + "/api/reports", { headers: authHeaders() });
-      if (response.status === 401) { logout(); throw new Error("نشست پایان یافته؛ دوباره وارد شوید."); }
-      if (!response.ok) throw new Error("دریافت گزارش‌ها ناموفق بود");
-      remote = await response.json();
-      remoteReportsCache = remote;
-      await loadInventoryForDevice();
-      updateOpeningBalances();
-    } catch (error) { statusEl.textContent = error.message || "گزارش‌های سرور دریافت نشدند."; }
-  }
-  renderReports(local, remote); updateSyncStatus();
-}
-async function loadInventoryForDevice() {
-  const device = document.getElementById("device-name").value.trim();
-  remoteInventoryCache = null;
-  updateOpeningBalances();
-  if (!API_BASE || !navigator.onLine || !token() || !device) return;
-  try {
-    const response = await fetch(API_BASE + "/api/inventory/current?device_name=" + encodeURIComponent(device), { headers: authHeaders() });
-    if (!response.ok) return;
-    const inventory = await response.json();
-    if (document.getElementById("device-name").value.trim() === device) {
-      remoteInventoryCache = inventory;
-      updateTotals();
-    }
-  } catch { /* local inventory remains available offline */ }
-}
-function updateSyncStatus() {
-  const pending = readReports().filter(report => !report.synced).length;
-  const syncButton = document.getElementById("sync");
-  if (syncButton) syncButton.disabled = !API_BASE || !navigator.onLine || !token() || pending === 0;
-  if (!API_BASE) statusEl.textContent = "حالت آفلاین: گزارش‌ها فقط روی همین گوشی ذخیره می‌شوند.";
-  else if (!token()) statusEl.textContent = "برای همگام‌سازی و دیدن گزارش‌های مرکزی وارد حساب شوید؛ ثبت آفلاین فعال است.";
-  else if (pending) statusEl.textContent = fa(pending) + " گزارش در انتظار همگام‌سازی است.";
-}
-async function syncReports() {
-  if (!API_BASE || !token()) { statusEl.textContent = "برای همگام‌سازی ابتدا وارد حساب شوید."; return; }
-  if (!navigator.onLine) { statusEl.textContent = "برای همگام‌سازی، اینترنت گوشی را وصل کنید."; return; }
-  const reports = readReports(); let synced = 0;
-  for (const report of reports) {
-    if (report.synced) continue;
-    const clientId = report.client_id || ("local-" + report.id);
-    const payload = {
-      supervisor_name: report.supervisor_name || "",
-      client_id: clientId, report_date: report.report_date, region: report.region, device_name: report.device_name || "ثبت نشده", operator: report.operator,
-      assistant_operator: report.assistant_operator || "", white_received: report.white_received,
-      yellow_received: report.yellow_received, white_consumed: report.white_consumed, yellow_consumed: report.yellow_consumed,
-      thinner_received: report.thinner_received || 0, thinner_consumed: report.thinner_consumed || 0,
-      line_maintenance_team: report.line_maintenance_team || "", line_maintenance_count: report.line_maintenance_count || 0,
-      vehicle_passenger: !!report.vehicle_passenger, vehicle_nissan: !!report.vehicle_nissan,
-      items: report.items.map(({ address, start_lat, start_lon, end_lat, end_lon, width_cm, color, marking_type, length_m, line_count, filled_parts, empty_parts }) => ({ address, start_lat, start_lon, end_lat, end_lon, width_cm:width_cm||15, color:color||"سفید", marking_type, length_m, line_count: line_count || 1, filled_parts, empty_parts }))
-    };
-    try {
-      const response = await fetch(API_BASE + "/api/reports", {
-        method: "POST", headers: authHeaders({ "Content-Type": "application/json" }), body: JSON.stringify(payload)
-      });
-      if (response.status === 401) { logout(); throw new Error("نشست پایان یافته؛ دوباره وارد شوید."); }
-      const responseData = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(responseData.detail || `ثبت در سرور ناموفق بود (${response.status})`);
-      const saved = responseData;
-      report.synced = true; report.server_id = saved.id; report.client_id = clientId;
-      synced++; saveReports(reports);
-    } catch (error) { statusEl.textContent = error.message || "همگام‌سازی کامل نشد؛ اطلاعات روی گوشی محفوظ است."; break; }
-  }
-  if (synced) statusEl.textContent = fa(synced) + " گزارش با موفقیت به سرور ارسال شد.";
-  updateSyncStatus(); await loadReports();
-}
-document.getElementById("login-form").addEventListener("submit", login);
-document.getElementById("logout").addEventListener("click", logout);
-document.getElementById("operator-form").addEventListener("submit", createOperator);
-form.addEventListener("input", updateTotals);
-document.getElementById("white-received").addEventListener("input", updateTotals);
-document.getElementById("yellow-received").addEventListener("input", updateTotals);
-document.getElementById("white-consumed").addEventListener("input", updateTotals);
-document.getElementById("yellow-consumed").addEventListener("input", updateTotals);
-["thinner-received","thinner-consumed"].forEach(id=>document.getElementById(id).addEventListener("input",updateTotals));
-document.getElementById("add-row").addEventListener("click", addRow);
-document.getElementById("refresh").addEventListener("click", loadReports);
-document.getElementById("sync").addEventListener("click", syncReports);
-document.getElementById("device-name").addEventListener("change", loadInventoryForDevice);
-document.getElementById("device-name").addEventListener("blur", loadInventoryForDevice);
-window.addEventListener("online", updateSyncStatus);
-window.addEventListener("offline", updateSyncStatus);
-
 let calendarMonth = null;
 function renderJalaliCalendar() {
  const box=document.getElementById("jalali-calendar"), names=["فروردین","اردیبهشت","خرداد","تیر","مرداد","شهریور","مهر","آبان","آذر","دی","بهمن","اسفند"], weekdays=["ش","ی","د","س","چ","پ","ج"];
@@ -360,15 +247,13 @@ function exportReportsExcel(){
  [...remoteReportsCache,...readReports()].forEach(report=>{const key=report.server_id?"server-"+report.server_id:report.id?"local-"+report.id:report.client_id||JSON.stringify(report);byId.set(key,report);});
  const all=[...byId.values()];if(!all.length){statusEl.textContent="گزارشی برای خروجی گرفتن وجود ندارد.";return;}
  const headers=["تاریخ شمسی","دستگاه","منطقه","اپراتور","کمک اپراتور","ناظر","اکیپ خط‌نگهدار","تعداد نفرات","سواری","نیسان","موجودی قبلی سفید","دریافتی سفید","مصرف سفید","مانده سفید","موجودی قبلی زرد","دریافتی زرد","مصرف زرد","مانده زرد","موجودی قبلی تینر","دریافتی تینر","مصرف تینر","مانده تینر","آدرس","عرض سانتی‌متر","رنگ","نوع خط‌کشی","تعداد خط","متراژ هر خط","مجموع متراژ","قسمت پر","قسمت خالی","طول مفید","GPS ابتدای کار","GPS انتهای کار"];
- const q=v=>'"'+String(v??"").replace(/"/g,'""')+'"';const lines=[headers.map(q).join(",")];
- all.forEach(report=>(report.items||[]).forEach(item=>lines.push([isoToJalali(report.report_date),report.device_name,report.region,report.operator,report.assistant_operator,report.supervisor_name,report.line_maintenance_team,report.line_maintenance_count,report.vehicle_passenger?"بله":"خیر",report.vehicle_nissan?"بله":"خیر",report.white_opening,report.white_received,report.white_consumed,report.white_balance,report.yellow_opening,report.yellow_received,report.yellow_consumed,report.yellow_balance,report.thinner_opening,report.thinner_received,report.thinner_consumed,report.thinner_balance,item.address,item.width_cm,item.color,item.marking_type,item.line_count,item.length_m,item.total_length_m??item.length_m*(item.line_count||1),item.filled_parts,item.empty_parts,item.effective_length_m,item.start_lat!=null&&item.start_lon!=null?item.start_lat+", "+item.start_lon:"",item.end_lat!=null&&item.end_lon!=null?item.end_lat+", "+item.end_lon:""].map(q).join(","))));
- const blob=new Blob(["\uFEFF"+lines.join("\r\n")],{type:"text/csv;charset=utf-8"}),url=URL.createObjectURL(blob),name="گزارش-خط-کشی-"+jalaliToday().replaceAll("/","-")+".csv";
- let box=document.getElementById("excel-download-wrap");if(!box){box=document.createElement("div");box.id="excel-download-wrap";box.className="excel-download-wrap";document.getElementById("reports").prepend(box);}
- box.replaceChildren();const link=document.createElement("a");link.href=url;link.download=name;link.textContent="دانلود فایل اکسل (CSV)";link.setAttribute("role","button");box.append(link);
- const note=document.createElement("p");note.textContent="برای شروع دانلود، روی دکمه سبز بالا بزنید. فایل با Excel باز می‌شود.";box.append(note);statusEl.textContent="فایل آماده است؛ برای دانلود روی پیوند سبز بزنید.";
+ const lines=[headers];
+ all.forEach(report=>(report.items||[]).forEach(item=>lines.push([isoToJalali(report.report_date),report.device_name,report.region,report.operator,report.assistant_operator,report.supervisor_name,report.line_maintenance_team,report.line_maintenance_count,report.vehicle_passenger?"بله":"خیر",report.vehicle_nissan?"بله":"خیر",report.white_opening,report.white_received,report.white_consumed,report.white_balance,report.yellow_opening,report.yellow_received,report.yellow_consumed,report.yellow_balance,report.thinner_opening,report.thinner_received,report.thinner_consumed,report.thinner_balance,item.address,item.width_cm,item.color,item.marking_type,item.line_count,item.length_m,item.total_length_m??item.length_m*(item.line_count||1),item.filled_parts,item.empty_parts,item.effective_length_m,item.start_lat!=null&&item.start_lon!=null?item.start_lat+", "+item.start_lon:"",item.end_lat!=null&&item.end_lon!=null?item.end_lat+", "+item.end_lon:""])));
+ const blob=makeXlsx(lines),url=URL.createObjectURL(blob),name="roadmarking-"+jalaliToday().replaceAll("/","-")+".xlsx";
+ const link=document.createElement("a");link.href=url;link.download=name;link.textContent="دانلود اکسل XLSX";let box=document.getElementById("excel-download-wrap");if(!box){box=document.createElement("div");box.id="excel-download-wrap";document.getElementById("reports").prepend(box);}box.replaceChildren(link);link.click();setTimeout(()=>URL.revokeObjectURL(url),120000);
 }
 async function loadReports(){
- const local=readReports();let remote=[];
+ const local=readReports();let remote=[];if(!currentUser())return;
  if(API_BASE&&navigator.onLine&&token()){try{const response=await fetch(API_BASE+"/api/reports",{headers:authHeaders()});if(response.status===401){logout();throw new Error("نشست پایان یافته؛ دوباره وارد شوید.");}if(!response.ok)throw new Error("دریافت گزارش‌ها ناموفق بود");remote=await response.json();remoteReportsCache=remote;await loadInventoryForDevice();updateOpeningBalances();}catch(error){statusEl.textContent=error.message||"گزارش‌های سرور دریافت نشدند.";}}
  renderReports(local,remote);updateSyncStatus();
 }
@@ -384,7 +269,7 @@ function updateSyncStatus(){
 async function syncReports(){
  if(!API_BASE||!token()){statusEl.textContent="برای همگام‌سازی ابتدا وارد حساب شوید.";return;}if(!navigator.onLine){statusEl.textContent="برای همگام‌سازی، اینترنت گوشی را وصل کنید.";return;}
  const reports=readReports();let synced=0;
- for(const report of reports){if(report.synced)continue;const clientId=report.client_id||("local-"+report.id),payload={client_id:clientId,report_date:report.report_date,region:report.region,device_name:report.device_name||"ثبت نشده",operator:report.operator,assistant_operator:report.assistant_operator||"",white_received:report.white_received,yellow_received:report.yellow_received,white_consumed:report.white_consumed,yellow_consumed:report.yellow_consumed,thinner_received:report.thinner_received,thinner_consumed:report.thinner_consumed,line_maintenance_team:report.line_maintenance_team,line_maintenance_count:report.line_maintenance_count,vehicle_passenger:report.vehicle_passenger,vehicle_nissan:report.vehicle_nissan,items:report.items.map(({address,start_lat,start_lon,end_lat,end_lon,width_cm,color,marking_type,length_m,line_count,filled_parts,empty_parts})=>({address,start_lat,start_lon,end_lat,end_lon,width_cm:width_cm||15,color:color||"سفید",marking_type,length_m,line_count:line_count||1,filled_parts,empty_parts}))};
+ for(const report of reports){if(report.synced)continue;const clientId=report.client_id||("local-"+report.id),payload={client_id:clientId,report_date:report.report_date,region:report.region,device_name:report.device_name||"ثبت نشده",operator:report.operator,assistant_operator:report.assistant_operator||"",supervisor_name:report.supervisor_name||"",white_received:report.white_received,yellow_received:report.yellow_received,white_consumed:report.white_consumed,yellow_consumed:report.yellow_consumed,thinner_received:report.thinner_received,thinner_consumed:report.thinner_consumed,line_maintenance_team:report.line_maintenance_team,line_maintenance_count:report.line_maintenance_count,vehicle_passenger:report.vehicle_passenger,vehicle_nissan:report.vehicle_nissan,items:report.items.map(({address,start_lat,start_lon,end_lat,end_lon,width_cm,color,marking_type,length_m,line_count,filled_parts,empty_parts})=>({address,start_lat,start_lon,end_lat,end_lon,width_cm:width_cm||15,color:color||"سفید",marking_type,length_m,line_count:line_count||1,filled_parts,empty_parts}))};
   try{const response=await fetch(API_BASE+"/api/reports",{method:"POST",headers:authHeaders({"Content-Type":"application/json"}),body:JSON.stringify(payload)});if(response.status===401){logout();throw new Error("نشست پایان یافته؛ دوباره وارد شوید.");}const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data.detail||"ثبت در سرور ناموفق بود");report.synced=true;report.server_id=data.id;report.client_id=clientId;synced++;saveReports(reports);}catch(error){statusEl.textContent=error.message||"همگام‌سازی کامل نشد؛ اطلاعات روی گوشی محفوظ است.";break;}
  }
  if(synced)statusEl.textContent=fa(synced)+" گزارش با موفقیت به سرور ارسال شد.";updateSyncStatus();await loadReports();
@@ -402,13 +287,13 @@ document.getElementById("sync").addEventListener("click",syncReports);
 document.getElementById("device-name").addEventListener("change",loadInventoryForDevice);
 window.addEventListener("online",updateSyncStatus);window.addEventListener("offline",updateSyncStatus);
 form.addEventListener("submit",async event=>{
- event.preventDefault();let items;try{items=collectRows();jalaliToISO(document.getElementById("report-date").value);}catch(error){statusEl.textContent=error.message||"تاریخ شمسی معتبر نیست.";return;}
+ event.preventDefault();if(!currentUser()||!token()){logout();return;}if(!["admin","operator","manager","supervisor"].includes(currentUser().role)){statusEl.textContent="دسترسی ثبت گزارش ندارید.";return;}let items;try{items=collectRows();jalaliToISO(document.getElementById("report-date").value);}catch(error){statusEl.textContent=error.message||"تاریخ شمسی معتبر نیست.";return;}
  const colorInputs=["white-received","white-consumed","yellow-received","yellow-consumed","thinner-received","thinner-consumed"].map(id=>number("#"+id));
  if(colorInputs.some(value=>!Number.isFinite(value)||value<0)){statusEl.textContent="مقدار رنگ (دریافتی و مصرف) نمی‌تواند منفی باشد.";return;}
  if(number("#white-opening")+number("#white-received")-number("#white-consumed")<0||number("#yellow-opening")+number("#yellow-received")-number("#yellow-consumed")<0||number("#thinner-opening")+number("#thinner-received")-number("#thinner-consumed")<0){statusEl.textContent="موجودی رنگ یا تینر کافی نیست؛ مصرف نباید از موجودی قبلی به‌علاوه دریافتی بیشتر باشد.";return;}
  if(!items.length||!document.getElementById("device-name").value||!document.getElementById("operator").value||!document.getElementById("supervisor").value||items.some(item=>!item.address||!item.marking_type||![15,20].includes(item.width_cm)||!["سفید","زرد"].includes(item.color)||(item.marking_type!=="ممتد"&&item.filled_parts+item.empty_parts<=0))){statusEl.textContent="حداقل یک ردیف کامل و اطلاعات اصلی گزارش را وارد کنید.";return;}
  const totals=calculate(),whiteOpening=number("#white-opening"),whiteReceived=number("#white-received"),yellowOpening=number("#yellow-opening"),yellowReceived=number("#yellow-received"),thinnerOpening=number("#thinner-opening"),thinnerReceived=number("#thinner-received"),thinnerConsumed=number("#thinner-consumed"),reports=readReports(),id=Date.now(),user=currentUser();
- const report={id,client_id:"local-"+id,synced:false,report_date:jalaliToISO(document.getElementById("report-date").value),device_name:document.getElementById("device-name").value,region:document.getElementById("region").value.trim(),operator:document.getElementById("operator").value,assistant_operator:document.getElementById("assistant").value,supervisor_name:document.getElementById("supervisor").value,line_maintenance_team:document.getElementById("line-maintenance-team").value,line_maintenance_count:Number(document.getElementById("line-maintenance-count").value),vehicle_passenger:document.getElementById("vehicle-passenger").checked,vehicle_nissan:document.getElementById("vehicle-nissan").checked,thinner_opening:thinnerOpening,thinner_received:thinnerReceived,thinner_consumed:thinnerConsumed,thinner_balance:thinnerOpening+thinnerReceived-thinnerConsumed,white_opening:whiteOpening,white_received:whiteReceived,white_consumed:totals.white_consumed,white_balance:whiteOpening+whiteReceived-totals.white_consumed,yellow_opening:yellowOpening,yellow_received:yellowReceived,yellow_consumed:totals.yellow_consumed,yellow_balance:yellowOpening+yellowReceived-totals.yellow_consumed,created_at:new Date().toISOString(),items:items.map(item=>({...item,white_rate_per_meter:0,yellow_rate_per_meter:0,white_consumption:0,yellow_consumption:0}))};
+ const report={id,owner_user_id:user.id,client_id:crypto.randomUUID?.()||("local-"+id+"-"+Math.random().toString(36).slice(2)),synced:false,report_date:jalaliToISO(document.getElementById("report-date").value),device_name:document.getElementById("device-name").value,region:document.getElementById("region").value.trim(),operator:document.getElementById("operator").value,assistant_operator:document.getElementById("assistant").value,supervisor_name:document.getElementById("supervisor").value,line_maintenance_team:document.getElementById("line-maintenance-team").value,line_maintenance_count:Number(document.getElementById("line-maintenance-count").value),vehicle_passenger:document.getElementById("vehicle-passenger").checked,vehicle_nissan:document.getElementById("vehicle-nissan").checked,thinner_opening:thinnerOpening,thinner_received:thinnerReceived,thinner_consumed:thinnerConsumed,thinner_balance:thinnerOpening+thinnerReceived-thinnerConsumed,white_opening:whiteOpening,white_received:whiteReceived,white_consumed:totals.white_consumed,white_balance:whiteOpening+whiteReceived-totals.white_consumed,yellow_opening:yellowOpening,yellow_received:yellowReceived,yellow_consumed:totals.yellow_consumed,yellow_balance:yellowOpening+yellowReceived-totals.yellow_consumed,created_at:new Date().toISOString(),items:items.map(item=>({...item,white_rate_per_meter:0,yellow_rate_per_meter:0,white_consumption:0,yellow_consumption:0}))};
  try{reports.push(report);saveReports(reports);statusEl.textContent="گزارش روی گوشی ذخیره شد.";if(API_BASE&&navigator.onLine&&token())await syncReports();else if(API_BASE&&!token())statusEl.textContent="گزارش روی گوشی ذخیره شد؛ برای ثبت در پایگاه مرکزی وارد حساب شوید.";form.reset();document.getElementById("report-date").value=jalaliToday();document.getElementById("device-name").value=report.device_name;rows.replaceChildren();addRow();document.getElementById("jalali-calendar").hidden=true;updateTotals();renderReports(readReports(),remoteReportsCache);}catch{statusEl.textContent="فضای ذخیره‌سازی دستگاه کافی نیست؛ از اطلاعات نسخه پشتیبان تهیه کنید.";}
 });
 document.getElementById("report-date").value=jalaliToday();

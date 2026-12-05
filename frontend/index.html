@@ -13,7 +13,7 @@
 <main class="container">
 <section class="panel" id="login-panel">
   <h2>ورود به سامانه مرکزی</h2>
-  <p class="hint">برای مشاهده گزارش‌های مرکزی و همگام‌سازی، با حساب کاربری خود وارد شوید. ثبت آفلاین بدون ورود نیز فعال است.</p>
+  <p class="hint">برای مشاهده گزارش‌های مرکزی و همگام‌سازی، با حساب کاربری خود وارد شوید. ورود اولیه نیازمند ارتباط با سرور است؛ پس از ورود، ثبت آفلاین در همان نشست ممکن است.</p>
   <form id="login-form" class="grid login-grid">
     <label>نام کاربری<input id="login-username" autocomplete="username" required></label>
     <label>رمز عبور<input id="login-password" type="password" autocomplete="current-password" required></label>
@@ -25,16 +25,16 @@
   <div class="section-title"><strong id="session-name"></strong><button class="button secondary" id="logout" type="button">خروج از حساب</button></div>
 </section>
 <section class="panel" id="admin-panel" hidden>
-  <h2>مدیریت اپراتورها</h2>
+  <h2>مدیریت کاربران</h2>
   <form id="operator-form" class="grid four">
     <label>نام کاربری<input id="new-username" required minlength="3" autocomplete="off"></label>
     <label>نام و نام خانوادگی<input id="new-display-name" required></label>
     <label>رمز موقت (حداقل ۱۰ نویسه)<input id="new-password" type="password" required minlength="10" autocomplete="new-password"></label>
-    <button class="button primary" type="submit">ساخت حساب اپراتور</button>
+    <label>سطح دسترسی<select id="new-role"><option value="operator">اپراتور</option><option value="manager">مسئول خط‌کشی</option><option value="supervisor">ناظر</option><option value="warehouse">انبار</option><option value="viewer">مشاهده‌گر</option><option value="admin">مدیر</option></select></label><button class="button primary" type="submit">ساخت حساب کاربری</button>
   </form>
-  <p id="operator-message" role="status"></p>
+  <p id="operator-message" role="status"></p><div id="user-list"></div>
 </section>
-<div id="app-panels">
+<div id="app-panels" hidden>
 <section class="panel">
   <div class="section-title"><h2>ثبت گزارش روزانه</h2><span id="status" role="status"></span></div>
   <form id="report-form">
@@ -81,8 +81,8 @@
 </main>
 <template id="row-template"><div class="operation-row">
 <label class="wide">آدرس محل<input class="address" required placeholder="آدرس یا محدوده اجرای کار"></label>
-<label>لوکیشن ابتدای کار<div class="gps-control"><input class="gps-start" readonly placeholder="ثبت با GPS"><button type="button" class="gps-button" data-gps="start">ثبت GPS</button></div></label>
-<label>لوکیشن انتهای کار<div class="gps-control"><input class="gps-end" readonly placeholder="ثبت با GPS"><button type="button" class="gps-button" data-gps="end">ثبت GPS</button></div></label>
+<label>لوکیشن ابتدای کار<div class="gps-control"><input class="gps-start" readonly placeholder="انتخاب روی نقشه"><button type="button" class="gps-button" data-gps="start">انتخاب نقطه</button></div></label>
+<label>لوکیشن انتهای کار<div class="gps-control"><input class="gps-end" readonly placeholder="انتخاب روی نقشه"><button type="button" class="gps-button" data-gps="end">انتخاب نقطه</button></div></label>
 <label>عرض خط‌کشی<select class="width-cm" required><option value="15">۱۵ سانتی‌متر</option><option value="20">۲۰ سانتی‌متر</option></select></label>
 <label>فام رنگ<select class="line-color" required><option value="سفید">سفید</option><option value="زرد">زرد</option></select></label>
 <label>نوع خط‌کشی<select class="marking-type" required><option value="ممتد">ممتد</option><option value="منقطع">منقطع</option><option value="کرکره‌ای">کرکره‌ای</option></select></label>
@@ -92,6 +92,6 @@
 <label>قسمت خالی<input class="empty-parts" type="number" min="0" step="0.01" value="0"></label>
 <button type="button" class="remove-row">حذف</button></div></template>
 <script src="config.js"></script>
-<script src="app.js"></script>
+<script src="v8.js"></script><script src="app.js"></script>
 <script>if ("serviceWorker" in navigator && location.protocol !== "file:") navigator.serviceWorker.register("./sw.js").catch(() => {});</script>
 </body></html>

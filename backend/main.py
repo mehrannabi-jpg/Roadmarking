@@ -186,6 +186,7 @@ class LoginInput(BaseModel):
     password: str = Field(min_length=8, max_length=200)
 
 class OperatorInput(BaseModel):
+    role: str = Field(default="operator", pattern="^(admin|manager|supervisor|operator|warehouse|viewer)$")
     username: str = Field(min_length=3, max_length=80, pattern=r"^[a-zA-Z0-9_.-]+$")
     display_name: str = Field(min_length=1, max_length=120)
     password: str = Field(min_length=10, max_length=200)
@@ -248,7 +249,7 @@ class ReportOutput(BaseModel):
     created_at: datetime
     items: list[ItemOutput]
 
-app = FastAPI(title="Roadmarking API", version="0.3.0")
+app = FastAPI(title="Roadmarking API", version="0.8.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[x.strip() for x in os.getenv("CORS_ORIGINS", "").split(",") if x.strip()],
@@ -345,13 +346,13 @@ def who_am_i(user: User = Depends(get_current_user)) -> User:
 
 @app.get("/api/admin/operators", response_model=list[UserOutput])
 def list_operators(_: User = Depends(require_admin), db: Session = Depends(get_db)) -> list[User]:
-    return list(db.scalars(select(User).where(User.role == "operator").order_by(User.username)))
+    return list(db.scalars(select(User).order_by(User.username)))
 
 @app.post("/api/admin/operators", response_model=UserOutput, status_code=201)
 def create_operator(payload: OperatorInput, _: User = Depends(require_admin), db: Session = Depends(get_db)) -> User:
     if db.scalar(select(User).where(User.username == payload.username.strip())):
         raise HTTPException(status_code=409, detail="این نام کاربری قبلاً ثبت شده است")
-    user = User(username=payload.username.strip(), display_name=payload.display_name.strip(), password_hash=hash_password(payload.password), role="operator", active=True)
+    user = User(username=payload.username.strip(), display_name=payload.display_name.strip(), password_hash=hash_password(payload.password), role=payload.role, active=True)
     db.add(user)
     db.commit()
     db.refresh(user)
@@ -360,7 +361,7 @@ def create_operator(payload: OperatorInput, _: User = Depends(require_admin), db
 @app.post("/api/admin/operators/{user_id}/deactivate", response_model=UserOutput)
 def deactivate_operator(user_id: int, _: User = Depends(require_admin), db: Session = Depends(get_db)) -> User:
     user = db.get(User, user_id)
-    if user is None or user.role != "operator":
+    if user is None or user.role == "admin":
         raise HTTPException(status_code=404, detail="اپراتور پیدا نشد")
     user.active = False
     db.commit()
@@ -385,6 +386,8 @@ def current_inventory(device_name: str = Query(default=""), _: User = Depends(ge
 
 @app.post("/api/reports", response_model=ReportOutput, status_code=201)
 def create_report(payload: ReportInput, user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> Report:
+    if user.role not in ("admin", "manager", "supervisor", "operator"):
+        raise HTTPException(status_code=403, detail="دسترسی ثبت گزارش ندارید")
     if payload.client_id:
         existing = db.scalar(select(Report).where(Report.client_id == payload.client_id))
         if existing is not None:
@@ -444,13 +447,36 @@ def create_report(payload: ReportInput, user: User = Depends(get_current_user), 
 @app.get("/api/reports", response_model=list[ReportOutput])
 def list_reports(limit: int = Query(default=100, ge=1, le=500), offset: int = Query(default=0, ge=0), user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> list[Report]:
     statement = select(Report).order_by(Report.report_date.desc(), Report.id.desc())
-    if user.role != "admin":
+    if user.role not in ("admin", "manager", "viewer", "warehouse"):
         statement = statement.where(Report.owner_user_id == user.id)
     return list(db.scalars(statement.offset(offset).limit(limit)).unique())
 
 @app.get("/api/reports/{report_id}", response_model=ReportOutput)
 def get_report(report_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> Report:
     report = db.get(Report, report_id)
-    if report is None or (user.role != "admin" and report.owner_user_id != user.id):
+    if report is None or (user.role not in ("admin", "manager", "viewer", "warehouse") and report.owner_user_id != user.id):
         raise HTTPException(status_code=404, detail="گزارش پیدا نشد")
     return report
+
+
+class AccountUpdate(BaseModel):
+    active: bool | None = None
+    role: str | None = Field(default=None, pattern="^(admin|manager|supervisor|operator|warehouse|viewer)$")
+    password: str | None = Field(default=None, min_length=10, max_length=200)
+
+@app.post("/api/admin/users/{user_id}", response_model=UserOutput)
+def update_account(user_id: int, payload: AccountUpdate, admin: User = Depends(require_admin), db: Session = Depends(get_db)) -> User:
+    account = db.get(User, user_id)
+    if account is None:
+        raise HTTPException(status_code=404, detail="کاربر پیدا نشد")
+    if account.role == "admin" and (payload.active is False or (payload.role is not None and payload.role != "admin")):
+        raise HTTPException(status_code=400, detail="حساب مدیر قابل غیرفعال‌سازی یا تنزل نیست")
+    if payload.active is not None:
+        account.active = payload.active
+    if payload.role is not None:
+        account.role = payload.role
+    if payload.password is not None:
+        account.password_hash = hash_password(payload.password)
+    db.commit()
+    db.refresh(account)
+    return account
