@@ -46,7 +46,9 @@ function updateAuthView() {
   const user = currentUser();
   document.getElementById("login-panel").hidden = !!user;
   document.getElementById("session-panel").hidden = !user;
-  document.getElementById("app-panels").hidden = !user;
+  document.getElementById("app-panels").hidden = !user || crewMode()==="manual";
+  document.getElementById("manual-panels").hidden = !user || crewMode()!=="manual";
+  if(user && crewMode()==="manual") initManual();
   document.getElementById("session-name").textContent = user ? user.display_name + " (" + (roleNames[user.role]||user.role) + ")" : ""; form.closest("section").hidden=!!user&&!["admin","operator","manager","supervisor"].includes(user.role);
   document.getElementById("admin-panel").hidden = LOCAL_DEMO || !user || user.role !== "admin";
   const supervisorInput = document.getElementById("supervisor");
@@ -57,6 +59,7 @@ function updateAuthView() {
 }
 async function login(event) {
   event.preventDefault();
+  sessionStorage.setItem("roadmarking.crew.mode",document.getElementById("crew-mode").value);
   if (LOCAL_DEMO) {
     const message=document.getElementById("login-message");
     if(document.getElementById("login-username").value.trim()!=="admin" || document.getElementById("login-password").value!=="admin"){message.textContent="نام کاربری یا رمز عبور آزمایشی اشتباه است.";return;}
@@ -84,7 +87,7 @@ async function login(event) {
   } catch (error) { message.textContent = error.message || "ارتباط با سرور برقرار نشد."; }
 }
 function logout() {
-  sessionStorage.removeItem(TOKEN_KEY); sessionStorage.removeItem(USER_KEY);
+  sessionStorage.removeItem(TOKEN_KEY); sessionStorage.removeItem(USER_KEY); document.getElementById("manual-panels").replaceChildren();
   remoteReportsCache=[]; remoteInventoryCache=null; form.reset(); rows.replaceChildren(); addRow(); document.getElementById("report-date").value=jalaliToday(); updateAuthView(); renderReports([]); document.getElementById("login-message").textContent="از حساب خارج شدید.";
 }
 async function createOperator(event) {

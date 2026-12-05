@@ -15,6 +15,7 @@
   <h2>ورود به سامانه مرکزی</h2>
   <p class="hint">برای مشاهده گزارش‌های مرکزی و همگام‌سازی، با حساب کاربری خود وارد شوید. ورود اولیه نیازمند ارتباط با سرور است؛ پس از ورود، ثبت آفلاین در همان نشست ممکن است.</p>
   <form id="login-form" class="grid login-grid">
+    <label>نوع اکیپ<select id="crew-mode" required><option value="axial">اکیپ محوری</option><option value="manual">اکیپ دستی</option></select></label>
     <label>نام کاربری<input id="login-username" autocomplete="username" required></label>
     <label>رمز عبور<input id="login-password" type="password" autocomplete="current-password" required></label>
     <button class="button primary" type="submit">ورود</button>
@@ -78,6 +79,7 @@
 </section>
 <section class="panel"><div class="section-title"><h2>گزارش‌های ثبت‌شده</h2><div><button class="button secondary" id="refresh" type="button">به‌روزرسانی</button> <button class="button secondary" id="export-excel" type="button">خروجی اکسل</button> <button class="button secondary" id="go-home" type="button">بازگشت به صفحه اصلی</button> <button class="button primary" id="sync" type="button" disabled>همگام‌سازی با سرور</button></div></div><div id="reports" class="reports"><p class="muted">گزارش‌های ذخیره‌شده در این دستگاه</p></div></section>
 </div>
+<div id="manual-panels" hidden></div>
 </main>
 <template id="row-template"><div class="operation-row">
 <label class="wide">آدرس محل<input class="address" required placeholder="آدرس یا محدوده اجرای کار"></label>
@@ -92,6 +94,6 @@
 <label>قسمت خالی<input class="empty-parts" type="number" min="0" step="0.01" value="0"></label>
 <button type="button" class="remove-row">حذف</button></div></template>
 <script src="config.js"></script>
-<script src="v8.js"></script><script src="app.js"></script>
+<script src="v8.js"></script><script src="manual.js"></script><script src="app.js"></script>
 <script>if ("serviceWorker" in navigator && location.protocol !== "file:") navigator.serviceWorker.register("./sw.js").catch(() => {});</script>
 </body></html>

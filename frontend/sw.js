@@ -1,4 +1,4 @@
-const CACHE_NAME="roadmarking-offline-v8";const FILES=["./","./index.html","./styles.css","./config.js","./v8.js","./app.js","./manifest.webmanifest"];
+const CACHE_NAME="roadmarking-offline-v9";const FILES=["./","./index.html","./styles.css","./config.js","./v8.js","./manual.js","./app.js","./manifest.webmanifest"];
 self.addEventListener("install",e=>e.waitUntil(caches.open(CACHE_NAME).then(c=>c.addAll(FILES)).then(()=>self.skipWaiting())));
 self.addEventListener("activate",e=>e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith("roadmarking-offline-")&&k!==CACHE_NAME).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));
 self.addEventListener("fetch",e=>{const u=new URL(e.request.url);if(e.request.method!=="GET"||u.origin!==location.origin||u.pathname.startsWith("/api/")||e.request.headers.has("Authorization"))return;if(!FILES.some(p=>new URL(p,self.registration.scope).pathname===u.pathname))return;e.respondWith(fetch(e.request).catch(()=>caches.match(e.request)));});
