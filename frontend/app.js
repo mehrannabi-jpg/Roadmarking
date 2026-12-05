@@ -256,15 +256,14 @@ function renderReports(reports,remoteReports=[]){
   const actions=document.createElement("div");actions.className="report-actions";const preview=document.createElement("button");preview.type="button";preview.textContent="پیش‌نمایش چاپ";preview.addEventListener("click",()=>printReport(report,false));const pdf=document.createElement("button");pdf.type="button";pdf.textContent="خروجی PDF (A4)";pdf.addEventListener("click",()=>printReport(report,true));actions.append(preview,pdf);card.append(actions);target.append(card);
  });
 }
-function exportReportsExcel(){
+async function exportReportsExcel(){
  const byId=new Map();
- [...remoteReportsCache,...readReports()].forEach(report=>{const key=report.server_id?"server-"+report.server_id:report.id?"local-"+report.id:report.client_id||JSON.stringify(report);byId.set(key,report);});
+ [...remoteReportsCache,...readReports()].forEach(report=>{const key=report.server_id?"server-"+report.server_id:remoteReportsCache.includes(report)?"server-"+report.id:report.id?"local-"+report.id:report.client_id||JSON.stringify(report);byId.set(key,report);});
  const all=[...byId.values()];if(!all.length){statusEl.textContent="گزارشی برای خروجی گرفتن وجود ندارد.";return;}
  const headers=["تاریخ شمسی","دستگاه","منطقه","اپراتور","کمک اپراتور","ناظر","اکیپ خط‌نگهدار","تعداد نفرات","سواری","نیسان","موجودی قبلی سفید","دریافتی سفید","مصرف سفید","مانده سفید","موجودی قبلی زرد","دریافتی زرد","مصرف زرد","مانده زرد","موجودی قبلی تینر","دریافتی تینر","مصرف تینر","مانده تینر","آدرس","عرض سانتی‌متر","رنگ","نوع خط‌کشی","تعداد خط","متراژ هر خط","مجموع متراژ","قسمت پر","قسمت خالی","طول مفید","GPS ابتدای کار","GPS انتهای کار"];
  const lines=[headers];
  all.forEach(report=>(report.items||[]).forEach(item=>lines.push([isoToJalali(report.report_date),report.device_name,report.region,report.operator,report.assistant_operator,report.supervisor_name,report.line_maintenance_team,report.line_maintenance_count,report.vehicle_passenger?"بله":"خیر",report.vehicle_nissan?"بله":"خیر",report.white_opening,report.white_received,report.white_consumed,report.white_balance,report.yellow_opening,report.yellow_received,report.yellow_consumed,report.yellow_balance,report.thinner_opening,report.thinner_received,report.thinner_consumed,report.thinner_balance,item.address,item.width_cm,item.color,item.marking_type,item.line_count,item.length_m,item.total_length_m??item.length_m*(item.line_count||1),item.filled_parts,item.empty_parts,item.effective_length_m,item.start_lat!=null&&item.start_lon!=null?item.start_lat+", "+item.start_lon:"",item.end_lat!=null&&item.end_lon!=null?item.end_lat+", "+item.end_lon:""])));
- const blob=makeXlsx(lines),url=URL.createObjectURL(blob),name="roadmarking-"+jalaliToday().replaceAll("/","-")+".xlsx";
- const link=document.createElement("a");link.href=url;link.download=name;link.textContent="دانلود اکسل XLSX";let box=document.getElementById("excel-download-wrap");if(!box){box=document.createElement("div");box.id="excel-download-wrap";document.getElementById("reports").prepend(box);}box.replaceChildren(link);link.click();setTimeout(()=>URL.revokeObjectURL(url),120000);
+ try{await saveXlsxFile(lines,"roadmarking-"+jalaliToday().replaceAll("/","-")+".xlsx",document.getElementById("reports"));}catch(e){alert(e.message);}
 }
 async function loadReports(){
  const local=readReports();let remote=[];if(!currentUser())return;

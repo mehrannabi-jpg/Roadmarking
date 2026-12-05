@@ -29,3 +29,15 @@ function makeXlsx(rows){
  for(const [name,value] of Object.entries(files)){const n=enc.encode(name),b=enc.encode(value),c=crc(b),h=header(30);h.u32(0,0x04034b50);h.u16(4,20);h.u32(14,c);h.u32(18,b.length);h.u32(22,b.length);h.u16(26,n.length);parts.push(h.b,n,b);const z=header(46);z.u32(0,0x02014b50);z.u16(4,20);z.u16(6,20);z.u32(16,c);z.u32(20,b.length);z.u32(24,b.length);z.u16(28,n.length);z.u32(42,offset);central.push(z.b,n);centralSize+=46+n.length;offset+=30+n.length+b.length;}
  const end=header(22);end.u32(0,0x06054b50);end.u16(8,Object.keys(files).length);end.u16(10,Object.keys(files).length);end.u32(12,centralSize);end.u32(16,offset);return new Blob([...parts,...central,end.b],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});
 }
+async function saveXlsxFile(rows,name,target){
+ const blob=makeXlsx(rows);
+ if(window.Capacitor?.isNativePlatform?.()){
+  const fs=window.Capacitor.Plugins?.Filesystem,share=window.Capacitor.Plugins?.Share;
+  if(!fs||!share)throw Error("این APK فاقد امکان ذخیره بومی است؛ نسخه جدید را نصب کنید.");
+  const data=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(",")[1]);reader.onerror=reject;reader.readAsDataURL(blob);});
+  const result=await fs.writeFile({path:name,data,directory:"CACHE"});
+  await share.share({title:"خروجی اکسل خط‌کشی",files:[result.uri],dialogTitle:"ذخیره یا ارسال فایل اکسل"});
+  return;
+ }
+ const old=target.querySelector(".xlsx-download");if(old)old.remove();const url=URL.createObjectURL(blob),link=document.createElement("a");link.className="button secondary xlsx-download";link.href=url;link.download=name;link.textContent="دانلود فایل XLSX";target.prepend(link);link.click();setTimeout(()=>URL.revokeObjectURL(url),600000);
+}
