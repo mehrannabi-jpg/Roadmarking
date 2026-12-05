@@ -312,3 +312,5 @@ form.addEventListener("submit",async event=>{
 });
 document.getElementById("report-date").value=jalaliToday();
 addRow();updateAuthView();loadReports();updateOpeningBalances();updateTotals();
+
+const passwordToggle=document.getElementById("toggle-password");if(passwordToggle){passwordToggle.onclick=()=>{const p=document.getElementById("login-password"),show=p.type==="password";p.type=show?"text":"password";passwordToggle.textContent=show?"پنهان":"نمایش";passwordToggle.setAttribute("aria-pressed",String(show));};}

@@ -9,15 +9,15 @@
   <link rel="manifest" href="manifest.webmanifest">
 </head>
 <body>
-<header class="topbar"><div><h1>سامانه مدیریت خط‌کشی معابر</h1><p>ثبت عملیات و مدیریت مصرف رنگ</p></div><span class="badge">ثبت آفلاین + همگام‌سازی امن</span></header>
+<header class="topbar"><div class="brand"><svg class="road-logo" viewBox="0 0 64 64" aria-hidden="true"><rect x="3" y="3" width="58" height="58" rx="14" fill="#172333"/><path d="M17 53 24 11M47 53 40 11" stroke="#fff" stroke-width="4" stroke-linecap="round"/><path d="M32 13v9m0 8v9m0 8v6" stroke="#ffd04d" stroke-width="4" stroke-linecap="round"/></svg><div><h1>سامانه مدیریت خط‌کشی معابر</h1><p>ثبت عملیات و مدیریت مصرف رنگ</p></div></div><span class="badge">ثبت آفلاین + همگام‌سازی امن</span></header>
 <main class="container">
 <section class="panel" id="login-panel">
-  <h2>ورود به سامانه مرکزی</h2>
+  <div class="login-art" aria-hidden="true"><span></span><i></i><i></i><i></i><span></span></div><p class="eyebrow">مدیریت عملیات میدانی</p><h2>ورود به سامانه</h2>
   <p class="hint">برای مشاهده گزارش‌های مرکزی و همگام‌سازی، با حساب کاربری خود وارد شوید. ورود اولیه نیازمند ارتباط با سرور است؛ پس از ورود، ثبت آفلاین در همان نشست ممکن است.</p>
   <form id="login-form" class="grid login-grid">
-    <label>نوع اکیپ<select id="crew-mode" required><option value="axial">اکیپ محوری</option><option value="manual">اکیپ دستی</option></select></label>
+    <label class="crew-choice">نوع اکیپ<select id="crew-mode" required><option value="axial">اکیپ محوری</option><option value="manual">اکیپ دستی</option></select></label>
     <label>نام کاربری<input id="login-username" autocomplete="username" required></label>
-    <label>رمز عبور<input id="login-password" type="password" autocomplete="current-password" required></label>
+    <label>رمز عبور<div class="password-field"><input id="login-password" type="password" autocomplete="current-password" required><button type="button" id="toggle-password" aria-label="نمایش رمز عبور" aria-pressed="false">نمایش</button></div></label>
     <button class="button primary" type="submit">ورود</button>
   </form>
   <p id="login-message" role="status"></p>
@@ -35,9 +35,9 @@
   </form>
   <p id="operator-message" role="status"></p><div id="user-list"></div>
 </section>
-<div id="app-panels" hidden>
+<div id="app-panels" hidden><div class="workspace-banner axial-banner"><div><span class="eyebrow">اکیپ محوری</span><h2>عملیات خط‌کشی محوری</h2><p>ثبت عملیات، مصرف و موجودی دستگاه</p></div><div class="road-symbol" aria-hidden="true">╎</div></div>
 <section class="panel">
-  <div class="section-title"><h2>ثبت گزارش روزانه</h2><span id="status" role="status"></span></div>
+  <div class="section-title"><h2><span class="step-tag">۱</span> ثبت گزارش روزانه</h2><span id="status" role="status"></span></div>
   <form id="report-form">
     <div class="grid four">
       <label class="date-label">تاریخ شمسی گزارش<div class="date-field"><input id="report-date" type="text" inputmode="numeric" placeholder="۱۴۰۵/۰۹/۱۳" required readonly><button id="calendar-toggle" class="calendar-toggle" type="button" aria-label="انتخاب تاریخ">▦</button></div><div id="jalali-calendar" class="jalali-calendar" hidden></div></label>
@@ -47,7 +47,7 @@
       <label>نام کمک‌اپراتور<select id="assistant"><option value="">انتخاب کمک‌اپراتور</option><option>علی اکبر قاریان</option><option>پویا رفیعی نژاد</option><option>میثم نقی زاده</option><option>زهیر رئیسیان</option></select></label>
       <label>نام ناظر<select id="supervisor" required><option value="">انتخاب ناظر</option><option>میلاد رحمت پور</option><option>علی دباغی پور</option><option>مهدی فراهانی</option><option>همایون کشاورز</option><option>رسول حیدری</option><option>مهرداد نبی زاده</option><option>محمد ملکی</option><option>سامان نادی</option><option>محمد رحمت پور</option></select></label>
     </div>
-    <h3>موجودی و دریافتی رنگ</h3>
+    <h3 class="section-heading"><span class="step-tag">۲</span> موجودی و مصرف رنگ و تینر</h3>
     <div class="grid four">
       <label>موجودی قبلی سفید (خودکار)<input id="white-opening" type="number" value="0" readonly></label>
       <label>دریافتی سفید (کیلوگرم)<input id="white-received" type="number" min="0" step="0.01" value="0"></label>
@@ -59,14 +59,14 @@
       <label>دریافتی تینر (لیتر)<input id="thinner-received" type="number" min="0" step="0.01" value="0"></label>
       <label>مصرف تینر (لیتر)<input id="thinner-consumed" type="number" min="0" step="0.01" value="0"></label>
     </div>
-    <h3>مشخصات اکیپ خط‌نگهدار</h3>
+    <h3 class="section-heading"><span class="step-tag">۳</span> مشخصات اکیپ خط‌نگهدار</h3>
     <div class="grid four">
       <label>نام اکیپ خط‌نگهدار<select id="line-maintenance-team" required><option value="">انتخاب اکیپ</option><option>پوریا میرزایی</option><option>حسین هدهدی</option></select></label>
       <label>تعداد نفرات خط‌نگهدار<select id="line-maintenance-count" required><option value="">تعداد نفرات</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option><option value="7">7</option><option value="8">8</option><option value="9">9</option><option value="10">10</option></select></label>
       <label class="check-label"><input id="vehicle-passenger" type="checkbox"> سواری</label>
       <label class="check-label"><input id="vehicle-nissan" type="checkbox"> نیسان</label>
     </div>
-    <div class="section-title rows-heading"><h3>ردیف‌های عملیات</h3><button type="button" class="button secondary" id="add-row">＋ افزودن ردیف</button></div>
+    <div class="section-title rows-heading"><h3 class="section-heading"><span class="step-tag">۴</span> ردیف‌های عملیات</h3><button type="button" class="button secondary" id="add-row">＋ افزودن ردیف</button></div>
     <div id="rows"></div>
     <div class="totals operation-total"><div>جمع کل طول مفید خط‌کشی<strong id="effective-total">۰ متر</strong></div><div>میانگین مصرف سفید<strong id="white-average">— گرم/متر</strong></div><div>میانگین مصرف زرد<strong id="yellow-average">— گرم/متر</strong></div></div>
     <div class="totals">
@@ -74,7 +74,7 @@
       <div>مصرف زرد<strong id="yellow-total">۰</strong></div><div>مانده زرد<strong id="yellow-balance">۰</strong></div><div>مانده تینر<strong id="thinner-balance">۰</strong></div>
     </div>
     <p class="hint">موجودی قبلی از مانده آخرین گزارش ثبت‌شده دریافت می‌شود. در ردیف‌های خط‌کشی، نسبت قسمت پر به کل (پر + خالی) در محاسبه متراژ مؤثر اعمال می‌شود.</p>
-    <button class="button primary" type="submit">ثبت گزارش</button>
+    <button class="button primary save-report" type="submit">✓ ثبت گزارش</button>
   </form>
 </section>
 <section class="panel"><div class="section-title"><h2>گزارش‌های ثبت‌شده</h2><div><button class="button secondary" id="refresh" type="button">به‌روزرسانی</button> <button class="button secondary" id="export-excel" type="button">خروجی اکسل</button> <button class="button secondary" id="go-home" type="button">بازگشت به صفحه اصلی</button> <button class="button primary" id="sync" type="button" disabled>همگام‌سازی با سرور</button></div></div><div id="reports" class="reports"><p class="muted">گزارش‌های ذخیره‌شده در این دستگاه</p></div></section>
