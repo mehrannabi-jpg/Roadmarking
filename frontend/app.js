@@ -1,11 +1,13 @@
-const STORAGE_KEY = "roadmarking.reports.v1";
+const STORAGE_KEY = (window.Capacitor?.isNativePlatform?.() && !window.ROADMARKING_API_URL) ? "roadmarking.demo.reports.v1" : "roadmarking.reports.v1";
 const TOKEN_KEY = "roadmarking.session.token";
 const USER_KEY = "roadmarking.session.user";
 const form = document.getElementById("report-form");
 const rows = document.getElementById("rows");
 const template = document.getElementById("row-template");
 const statusEl = document.getElementById("status");
-const API_BASE = (window.ROADMARKING_API_URL || (location.protocol === "https:" || location.protocol === "http:" ? location.origin : "")).replace(/\/$/, "");
+const nativeApp = !!window.Capacitor?.isNativePlatform?.();
+const API_BASE = (window.ROADMARKING_API_URL || (!nativeApp && (location.protocol === "https:" || location.protocol === "http:") ? location.origin : "")).replace(/\/$/, "");
+const LOCAL_DEMO = nativeApp && !API_BASE;
 let remoteReportsCache = [];
 let remoteInventoryCache = null;
 const number = (selector, root = document) => Number(root.querySelector(selector)?.value || 0);
@@ -46,14 +48,22 @@ function updateAuthView() {
   document.getElementById("session-panel").hidden = !user;
   document.getElementById("app-panels").hidden = !user;
   document.getElementById("session-name").textContent = user ? user.display_name + " (" + (roleNames[user.role]||user.role) + ")" : ""; form.closest("section").hidden=!!user&&!["admin","operator","manager","supervisor"].includes(user.role);
-  document.getElementById("admin-panel").hidden = !user || user.role !== "admin";
+  document.getElementById("admin-panel").hidden = LOCAL_DEMO || !user || user.role !== "admin";
   const supervisorInput = document.getElementById("supervisor");
   supervisorInput.readOnly = false;
   supervisorInput.placeholder = "";
-  updateSyncStatus(); if(user?.role==="admin") loadUsers(); else document.getElementById("user-list").replaceChildren();
+  if(LOCAL_DEMO) document.getElementById("login-panel").querySelector(".hint").textContent="نسخه آزمایشی بدون سرور؛ ورود admin / admin. اطلاعات آزمایشی جداگانه ذخیره می‌شوند. مدیریت واقعی کاربران پس از اتصال سرور فعال است.";
+  updateSyncStatus(); if(!LOCAL_DEMO && user?.role==="admin") loadUsers(); else document.getElementById("user-list").replaceChildren();
 }
 async function login(event) {
   event.preventDefault();
+  if (LOCAL_DEMO) {
+    const message=document.getElementById("login-message");
+    if(document.getElementById("login-username").value.trim()!=="admin" || document.getElementById("login-password").value!=="admin"){message.textContent="نام کاربری یا رمز عبور آزمایشی اشتباه است.";return;}
+    sessionStorage.setItem(TOKEN_KEY,"local-demo-only");
+    sessionStorage.setItem(USER_KEY,JSON.stringify({id:-1,username:"admin",display_name:"مدیر آزمایشی (بدون سرور)",role:"admin"}));
+    document.getElementById("login-form").reset();message.textContent="";updateAuthView();await loadReports();return;
+  }
   if (!API_BASE) { document.getElementById("login-message").textContent = "نشانی سرور هنوز تنظیم نشده است."; return; }
   const message = document.getElementById("login-message");
   message.textContent = "در حال بررسی...";
@@ -62,6 +72,7 @@ async function login(event) {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ username: document.getElementById("login-username").value.trim(), password: document.getElementById("login-password").value })
     });
+    if (!(response.headers.get("content-type")||"").includes("application/json")) throw new Error("نشانی API صحیح نیست یا سرور راه‌اندازی نشده است.");
     const data = await response.json();
     if (!response.ok) throw new Error(data.detail || "ورود انجام نشد");
     sessionStorage.setItem(TOKEN_KEY, data.access_token);
@@ -264,7 +275,7 @@ async function loadInventoryForDevice(){
 }
 function updateSyncStatus(){
  const pending=readReports().filter(r=>!r.synced).length,syncButton=document.getElementById("sync");if(syncButton)syncButton.disabled=!API_BASE||!navigator.onLine||!token()||pending===0;
- if(!API_BASE)statusEl.textContent="حالت آفلاین: گزارش‌ها فقط روی همین گوشی ذخیره می‌شوند.";else if(!token())statusEl.textContent="برای همگام‌سازی و دیدن گزارش‌های مرکزی وارد حساب شوید؛ ثبت آفلاین فعال است.";else if(pending)statusEl.textContent=fa(pending)+" گزارش در انتظار همگام‌سازی است.";
+ if(!API_BASE)statusEl.textContent=LOCAL_DEMO?"نسخه آزمایشی؛ اطلاعات جدا از گزارش‌های اصلی و فقط روی گوشی ذخیره می‌شوند.":"حالت آفلاین: گزارش‌ها فقط روی همین گوشی ذخیره می‌شوند.";else if(!token())statusEl.textContent="برای همگام‌سازی و دیدن گزارش‌های مرکزی وارد حساب شوید؛ ثبت آفلاین فعال است.";else if(pending)statusEl.textContent=fa(pending)+" گزارش در انتظار همگام‌سازی است.";
 }
 async function syncReports(){
  if(!API_BASE||!token()){statusEl.textContent="برای همگام‌سازی ابتدا وارد حساب شوید.";return;}if(!navigator.onLine){statusEl.textContent="برای همگام‌سازی، اینترنت گوشی را وصل کنید.";return;}
