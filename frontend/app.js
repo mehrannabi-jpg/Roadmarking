@@ -50,12 +50,12 @@ function updateAuthView() {
   document.getElementById("manual-panels").hidden = !user || crewMode()!=="manual";
   if(user && crewMode()==="manual") initManual();
   document.getElementById("session-name").textContent = user ? user.display_name + " (" + (roleNames[user.role]||user.role) + ")" : ""; form.closest("section").hidden=!!user&&!["admin","operator","manager","supervisor"].includes(user.role);
-  document.getElementById("admin-panel").hidden = LOCAL_DEMO || !user || user.role !== "admin";
+  document.getElementById("admin-panel").hidden = true;
   const supervisorInput = document.getElementById("supervisor");
   supervisorInput.readOnly = false;
   supervisorInput.placeholder = "";
   if(LOCAL_DEMO) document.getElementById("login-panel").querySelector(".hint").textContent="نسخه آزمایشی بدون سرور؛ ورود admin / admin. اطلاعات آزمایشی جداگانه ذخیره می‌شوند. مدیریت واقعی کاربران پس از اتصال سرور فعال است.";
-  updateSyncStatus(); if(!LOCAL_DEMO && user?.role==="admin") loadUsers(); else document.getElementById("user-list").replaceChildren();
+  showWorkspaceTab("entry"); updateSyncStatus(); if(!LOCAL_DEMO && user?.role==="admin") loadUsers(); else document.getElementById("user-list").replaceChildren();
 }
 async function login(event) {
   event.preventDefault();
@@ -160,17 +160,17 @@ function updateOpeningBalances() {
   const serverTime = Date.parse(remoteInventoryCache?.created_at || "") || 0;
   const localTime = localLatest ? (Date.parse(localLatest.created_at || "") || Number(localLatest.id || 0)) : 0;
   if (remoteInventoryCache && (!localLatest || serverTime >= localTime)) {
-    document.getElementById("white-opening").value = Number(remoteInventoryCache.white_balance || 0);
-    document.getElementById("yellow-opening").value = Number(remoteInventoryCache.yellow_balance || 0);
-    document.getElementById("thinner-opening").value = Number(remoteInventoryCache.thinner_balance || 0);
+    document.getElementById("white-opening").value = (Number(remoteInventoryCache.white_balance || 0))||"";
+    document.getElementById("yellow-opening").value = (Number(remoteInventoryCache.yellow_balance || 0))||"";
+    document.getElementById("thinner-opening").value = (Number(remoteInventoryCache.thinner_balance || 0))||"";
     return;
   }
   const reports = [...readReports(), ...remoteReportsCache].filter(report => (report.device_name || "").trim() === selectedDevice);
   reports.sort((a, b) => (Date.parse(b.created_at || "") || Number(b.id || b.server_id || 0)) - (Date.parse(a.created_at || "") || Number(a.id || a.server_id || 0)));
   const latest = reports[0];
-  document.getElementById("white-opening").value = latest ? Number(latest.white_balance || 0) : 0;
-  document.getElementById("yellow-opening").value = latest ? Number(latest.yellow_balance || 0) : 0;
-  document.getElementById("thinner-opening").value = latest ? Number(latest.thinner_balance || 0) : 0;
+  document.getElementById("white-opening").value = (latest ? Number(latest.white_balance || 0) : 0)||"";
+  document.getElementById("yellow-opening").value = (latest ? Number(latest.yellow_balance || 0) : 0)||"";
+  document.getElementById("thinner-opening").value = (latest ? Number(latest.thinner_balance || 0) : 0)||"";
 }
 function averageConsumption(consumedKg, effectiveMeters) { return effectiveMeters > 0 ? (Number(consumedKg || 0) * 1000) / effectiveMeters : null; }
 function colorEffectiveLengths(items) { return { white: (items || []).filter(x => x.color === "سفید").reduce((s,x)=>s+Number(x.effective_length_m || 0),0), yellow: (items || []).filter(x => x.color === "زرد").reduce((s,x)=>s+Number(x.effective_length_m || 0),0) }; }
@@ -295,7 +295,7 @@ form.addEventListener("input",updateTotals);
 document.getElementById("add-row").addEventListener("click",addRow);
 document.getElementById("refresh").addEventListener("click",loadReports);
 document.getElementById("export-excel").addEventListener("click",exportReportsExcel);
-document.getElementById("go-home").addEventListener("click",()=>{document.getElementById("report-form").scrollIntoView({behavior:"smooth",block:"start"});});
+document.getElementById("go-home").addEventListener("click",()=>{showWorkspaceTab("entry");document.getElementById("report-form").scrollIntoView({behavior:"smooth",block:"start"});});
 document.getElementById("sync").addEventListener("click",syncReports);
 document.getElementById("device-name").addEventListener("change",loadInventoryForDevice);
 window.addEventListener("online",updateSyncStatus);window.addEventListener("offline",updateSyncStatus);

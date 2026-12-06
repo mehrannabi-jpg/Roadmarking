@@ -12,7 +12,7 @@
 <header class="topbar"><div class="brand"><svg class="road-logo" viewBox="0 0 64 64" aria-hidden="true"><rect x="3" y="3" width="58" height="58" rx="14" fill="#172333"/><path d="M17 53 24 11M47 53 40 11" stroke="#fff" stroke-width="4" stroke-linecap="round"/><path d="M32 13v9m0 8v9m0 8v6" stroke="#ffd04d" stroke-width="4" stroke-linecap="round"/></svg><div><h1>سامانه مدیریت خط‌کشی معابر</h1><p>ثبت عملیات و مدیریت مصرف رنگ</p></div></div><span class="badge">ثبت آفلاین + همگام‌سازی امن</span></header>
 <main class="container">
 <section class="panel" id="login-panel">
-  <div class="login-art" aria-hidden="true"><span></span><i></i><i></i><i></i><span></span></div><p class="eyebrow">مدیریت عملیات میدانی</p><h2>ورود به سامانه</h2>
+  <div class="login-art road-art" aria-hidden="true"><svg viewBox="0 0 420 150"><path fill="#354153" d="M0 0h420v150H0z"/><path stroke="#fff" stroke-width="4" stroke-dasharray="27 15" d="M0 132h420"/><g transform="translate(22 28)"><rect x="3" y="39" width="157" height="48" rx="8" fill="#ffd04d"/><path fill="#f3f5f7" d="M22 39V9h55l28 30z"/><path fill="#a5bacd" d="M31 15h40l19 24H31z"/><rect x="110" y="22" width="38" height="28" rx="5" fill="#d63436"/><circle cx="35" cy="87" r="15" fill="#18202c" stroke="white" stroke-width="4"/><circle cx="131" cy="87" r="15" fill="#18202c" stroke="white" stroke-width="4"/><path stroke="#fff" stroke-width="5" d="M158 75h25v22"/></g><g transform="translate(226 16) rotate(12)"><rect width="83" height="28" rx="8" fill="#ffd04d"/><path d="M83 13h12v28H47v34" fill="none" stroke="#fff" stroke-width="6"/><rect x="39" y="64" width="16" height="43" rx="5" fill="#d63436"/></g><g transform="translate(327 55)"><path d="M0 12h70l-9 65H9z" fill="#fff"/><path d="M4 35h62l-4 25H8z" fill="#d63436"/><ellipse cx="35" cy="12" rx="35" ry="9" fill="#ffd04d"/><path d="M5 18q-15-40 30-40t30 40" fill="none" stroke="#fff" stroke-width="4"/></g></svg></div><p class="eyebrow">مدیریت عملیات میدانی</p><h2>ورود به سامانه</h2>
   <p class="hint">برای مشاهده گزارش‌های مرکزی و همگام‌سازی، با حساب کاربری خود وارد شوید. ورود اولیه نیازمند ارتباط با سرور است؛ پس از ورود، ثبت آفلاین در همان نشست ممکن است.</p>
   <form id="login-form" class="grid login-grid">
     <label class="crew-choice">نوع اکیپ<select id="crew-mode" required><option value="axial">اکیپ محوری</option><option value="manual">اکیپ دستی</option></select></label>
@@ -25,6 +25,7 @@
 <section class="panel session-panel" id="session-panel" hidden>
   <div class="section-title"><strong id="session-name"></strong><button class="button secondary" id="logout" type="button">خروج از حساب</button></div>
 </section>
+<nav id="workspace-tabs" class="workspace-tabs" hidden aria-label="بخش‌های سامانه"><button type="button" data-tab="entry">ثبت عملیات</button><button type="button" data-tab="reports">گزارش‌ها</button><button type="button" data-tab="admin" id="admin-tab" hidden>کاربران و دسترسی</button></nav>
 <section class="panel" id="admin-panel" hidden>
   <h2>مدیریت کاربران</h2>
   <form id="operator-form" class="grid four">
@@ -49,15 +50,15 @@
     </div>
     <h3 class="section-heading"><span class="step-tag">۲</span> موجودی و مصرف رنگ و تینر</h3>
     <div class="grid four">
-      <label>موجودی قبلی سفید (خودکار)<input id="white-opening" type="number" value="0" readonly></label>
-      <label>دریافتی سفید (کیلوگرم)<input id="white-received" type="number" min="0" step="0.01" value="0"></label>
-      <label>مصرف سفید (کیلوگرم، ثبت توسط ناظر)<input id="white-consumed" type="number" min="0" step="0.01" value="0"></label>
-      <label>موجودی قبلی زرد (خودکار)<input id="yellow-opening" type="number" value="0" readonly></label>
-      <label>دریافتی زرد (کیلوگرم)<input id="yellow-received" type="number" min="0" step="0.01" value="0"></label>
-      <label>مصرف زرد (کیلوگرم، ثبت توسط ناظر)<input id="yellow-consumed" type="number" min="0" step="0.01" value="0"></label>
-      <label>موجودی قبلی تینر (لیتر، خودکار)<input id="thinner-opening" type="number" value="0" readonly></label>
-      <label>دریافتی تینر (لیتر)<input id="thinner-received" type="number" min="0" step="0.01" value="0"></label>
-      <label>مصرف تینر (لیتر)<input id="thinner-consumed" type="number" min="0" step="0.01" value="0"></label>
+      <label>موجودی قبلی سفید (خودکار)<input id="white-opening" type="number" value="" readonly></label>
+      <label>دریافتی سفید (کیلوگرم)<input id="white-received" type="number" min="0" step="0.01" value=""></label>
+      <label>مصرف سفید (کیلوگرم، ثبت توسط ناظر)<input id="white-consumed" type="number" min="0" step="0.01" value=""></label>
+      <label>موجودی قبلی زرد (خودکار)<input id="yellow-opening" type="number" value="" readonly></label>
+      <label>دریافتی زرد (کیلوگرم)<input id="yellow-received" type="number" min="0" step="0.01" value=""></label>
+      <label>مصرف زرد (کیلوگرم، ثبت توسط ناظر)<input id="yellow-consumed" type="number" min="0" step="0.01" value=""></label>
+      <label>موجودی قبلی تینر (لیتر، خودکار)<input id="thinner-opening" type="number" value="" readonly></label>
+      <label>دریافتی تینر (لیتر)<input id="thinner-received" type="number" min="0" step="0.01" value=""></label>
+      <label>مصرف تینر (لیتر)<input id="thinner-consumed" type="number" min="0" step="0.01" value=""></label>
     </div>
     <h3 class="section-heading"><span class="step-tag">۳</span> مشخصات اکیپ خط‌نگهدار</h3>
     <div class="grid four">
@@ -89,9 +90,9 @@
 <label>فام رنگ<select class="line-color" required><option value="سفید">سفید</option><option value="زرد">زرد</option></select></label>
 <label>نوع خط‌کشی<select class="marking-type" required><option value="ممتد">ممتد</option><option value="منقطع">منقطع</option><option value="کرکره‌ای">کرکره‌ای</option></select></label>
 <label>تعداد خط<input class="line-count" type="number" min="1" step="1" value="1" required></label>
-<label>متراژ هر خط (متر)<input class="length" type="number" min="0" step="0.01" value="0" required></label>
+<label>متراژ هر خط (متر)<input class="length" type="number" min="0" step="0.01" value="" required></label>
 <label>قسمت پر<input class="filled-parts" type="number" min="0" step="0.01" value="1"></label>
-<label>قسمت خالی<input class="empty-parts" type="number" min="0" step="0.01" value="0"></label>
+<label>قسمت خالی<input class="empty-parts" type="number" min="0" step="0.01" value=""></label>
 <button type="button" class="remove-row">حذف</button></div></template>
 <script src="config.js"></script>
 <script src="v8.js"></script><script src="manual.js"></script><script src="app.js"></script>
