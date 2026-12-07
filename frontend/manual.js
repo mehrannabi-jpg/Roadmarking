@@ -3,7 +3,7 @@ const manualCrews=["پرویز عطاپور","محمد خزلی","مسعود د�
 const manualMaterials=["رنگ دوجزیی سفید","رنگ دوجزیی زرد","رنگ دوجزیی مسی","رنگ سرد سفید","رنگ سرد مسی","رنگ سرد زرد","رنگ سرد فیروزه‌ای","پودر هاردنر","شتاب‌دهنده","گلاسبید","چسب پهن","مخروطی","غلطک کوچک","غلطک بزرگ","لاک","پودر لاک","رنگ سرد مشکی","دستکش","ماسک"];
 const manualPatterns=["سرعت‌کاه","بلوک عابر پیاده","کانال","بستر سرد","بستر دوجزیی","ایستگاه اتوبوس و تاکسی","کلمه","فلش","هاشور سرد و دوجزیی","سرجزیره"];
 const manualSpeed=["فلش هشتی","قاب","محوری","مثلث توپر","کاهنده","کلمه","فلش جهت نما"];
-const crewMode=()=>sessionStorage.getItem("roadmarking.crew.mode")==="manual"?"manual":"axial";
+const crewMode=()=>{const v=sessionStorage.getItem("roadmarking.crew.mode");return ["manual","technical"].includes(v)?v:"axial";};
 const mEl=(tag,cls,txt)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(txt!==undefined)e.textContent=txt;return e;};
 const mSelect=(values,placeholder)=>{const e=mEl("select");if(placeholder)e.add(new Option(placeholder,""));values.forEach(v=>e.add(new Option(v,v)));e.required=true;return e;};
 const mInput=(value,min=0,step="any")=>{const e=mEl("input");e.type="number";e.min=String(min);e.step=step;e.value=value===0?"":String(value);e.required=false;return e;};

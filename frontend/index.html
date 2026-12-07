@@ -15,7 +15,7 @@
   <div class="login-art road-art" aria-hidden="true"><svg viewBox="0 0 420 150"><path fill="#354153" d="M0 0h420v150H0z"/><path stroke="#fff" stroke-width="4" stroke-dasharray="27 15" d="M0 132h420"/><g transform="translate(22 28)"><rect x="3" y="39" width="157" height="48" rx="8" fill="#ffd04d"/><path fill="#f3f5f7" d="M22 39V9h55l28 30z"/><path fill="#a5bacd" d="M31 15h40l19 24H31z"/><rect x="110" y="22" width="38" height="28" rx="5" fill="#d63436"/><circle cx="35" cy="87" r="15" fill="#18202c" stroke="white" stroke-width="4"/><circle cx="131" cy="87" r="15" fill="#18202c" stroke="white" stroke-width="4"/><path stroke="#fff" stroke-width="5" d="M158 75h25v22"/></g><g transform="translate(226 16) rotate(12)"><rect width="83" height="28" rx="8" fill="#ffd04d"/><path d="M83 13h12v28H47v34" fill="none" stroke="#fff" stroke-width="6"/><rect x="39" y="64" width="16" height="43" rx="5" fill="#d63436"/></g><g transform="translate(327 55)"><path d="M0 12h70l-9 65H9z" fill="#fff"/><path d="M4 35h62l-4 25H8z" fill="#d63436"/><ellipse cx="35" cy="12" rx="35" ry="9" fill="#ffd04d"/><path d="M5 18q-15-40 30-40t30 40" fill="none" stroke="#fff" stroke-width="4"/></g></svg></div><p class="eyebrow">مدیریت عملیات میدانی</p><h2>ورود به سامانه</h2>
   <p class="hint">برای مشاهده گزارش‌های مرکزی و همگام‌سازی، با حساب کاربری خود وارد شوید. ورود اولیه نیازمند ارتباط با سرور است؛ پس از ورود، ثبت آفلاین در همان نشست ممکن است.</p>
   <form id="login-form" class="grid login-grid">
-    <label class="crew-choice">نوع اکیپ<select id="crew-mode" required><option value="axial">اکیپ محوری</option><option value="manual">اکیپ دستی</option></select></label>
+    <label class="crew-choice">نوع اکیپ<select id="crew-mode" required><option value="axial">اکیپ محوری</option><option value="manual">اکیپ دستی</option><option value="technical">دفتر فنی</option></select></label>
     <label>نام کاربری<input id="login-username" autocomplete="username" required></label>
     <label>رمز عبور<div class="password-field"><input id="login-password" type="password" autocomplete="current-password" required><button type="button" id="toggle-password" aria-label="نمایش رمز عبور" aria-pressed="false">نمایش</button></div></label>
     <button class="button primary" type="submit">ورود</button>
@@ -32,7 +32,7 @@
     <label>نام کاربری<input id="new-username" required minlength="3" autocomplete="off"></label>
     <label>نام و نام خانوادگی<input id="new-display-name" required></label>
     <label>رمز موقت (حداقل ۱۰ نویسه)<input id="new-password" type="password" required minlength="10" autocomplete="new-password"></label>
-    <label>سطح دسترسی<select id="new-role"><option value="operator">اپراتور</option><option value="manager">مسئول خط‌کشی</option><option value="supervisor">ناظر</option><option value="warehouse">انبار</option><option value="viewer">مشاهده‌گر</option><option value="admin">مدیر</option></select></label><button class="button primary" type="submit">ساخت حساب کاربری</button>
+    <label>سطح دسترسی<select id="new-role"><option value="operator">اپراتور</option><option value="manager">مسئول خط‌کشی</option><option value="supervisor">ناظر</option><option value="warehouse">انبار</option><option value="viewer">مشاهده‌گر</option><option value="technical">دفتر فنی</option><option value="admin">مدیر</option></select></label><button class="button primary" type="submit">ساخت حساب کاربری</button>
   </form>
   <p id="operator-message" role="status"></p><div id="user-list"></div>
 </section>
@@ -43,7 +43,7 @@
     <div class="grid four">
       <label class="date-label">تاریخ شمسی گزارش<div class="date-field"><input id="report-date" type="text" inputmode="numeric" placeholder="۱۴۰۵/۰۹/۱۳" required readonly><button id="calendar-toggle" class="calendar-toggle" type="button" aria-label="انتخاب تاریخ">▦</button></div><div id="jalali-calendar" class="jalali-calendar" hidden></div></label>
       <label>دستگاه خط‌کشی<select id="device-name" required><option value="">انتخاب دستگاه</option><option>هیوندا ۱</option><option>هیوندا ۲</option><option>هیوندا ۳</option><option>هیوندا ۴</option><option>هیوندا ۵</option><option>هافمن</option><option>ایرلس</option></select></label>
-      <label>منطقه<select id="region" required><option value="">انتخاب منطقه</option><option value="منطقه 1">منطقه 1</option><option value="منطقه 2">منطقه 2</option><option value="منطقه 3">منطقه 3</option><option value="منطقه 4">منطقه 4</option><option value="منطقه 5">منطقه 5</option><option value="منطقه 6">منطقه 6</option><option value="منطقه 7">منطقه 7</option><option value="منطقه 8">منطقه 8</option><option value="منطقه 9">منطقه 9</option><option value="منطقه 10">منطقه 10</option><option value="منطقه 11">منطقه 11</option><option value="منطقه 12">منطقه 12</option><option value="منطقه 13">منطقه 13</option><option value="منطقه 14">منطقه 14</option><option value="منطقه 15">منطقه 15</option><option value="منطقه 16">منطقه 16</option><option value="منطقه 17">منطقه 17</option><option value="منطقه 18">منطقه 18</option><option value="منطقه 19">منطقه 19</option><option value="منطقه 20">منطقه 20</option><option value="منطقه 21">منطقه 21</option><option value="منطقه 22">منطقه 22</option><option value="سازمان ترافیک">سازمان ترافیک</option></select></label>
+      <label>منطقه<select id="region" required><option value="">انتخاب منطقه</option><option value="منطقه 1">منطقه 1</option><option value="منطقه 2">منطقه 2</option><option value="منطقه 3">منطقه 3</option><option value="منطقه 4">منطقه 4</option><option value="منطقه 5">منطقه 5</option><option value="منطقه 6">منطقه 6</option><option value="منطقه 7">منطقه 7</option><option value="منطقه 8">منطقه 8</option><option value="منطقه 9">منطقه 9</option><option value="منطقه 10">منطقه 10</option><option value="منطقه 11">منطقه 11</option><option value="منطقه 12">منطقه 12</option><option value="منطقه 13">منطقه 13</option><option value="منطقه 14">منطقه 14</option><option value="منطقه 15">منطقه 15</option><option value="منطقه 16">منطقه 16</option><option value="منطقه 17">منطقه 17</option><option value="منطقه 18">منطقه 18</option><option value="منطقه 19">منطقه 19</option><option value="منطقه 20">منطقه 20</option><option value="منطقه 21">منطقه 21</option><option value="منطقه 22">منطقه 22</option><option value="سازمان ترافیک">سازمان ترافیک</option><option value="شهرستان">شهرستان</option></select></label>
       <label>نام اپراتور<select id="operator" required><option value="">انتخاب اپراتور</option><option>مجید خداکرمی</option><option>وحید عارف پور</option><option>مهدی هدهدی</option><option>عماد عمادی</option><option>مختار داوودی</option></select></label>
       <label>نام کمک‌اپراتور<select id="assistant"><option value="">انتخاب کمک‌اپراتور</option><option>علی اکبر قاریان</option><option>پویا رفیعی نژاد</option><option>میثم نقی زاده</option><option>زهیر رئیسیان</option></select></label>
       <label>نام ناظر<select id="supervisor" required><option value="">انتخاب ناظر</option><option>میلاد رحمت پور</option><option>علی دباغی پور</option><option>مهدی فراهانی</option><option>همایون کشاورز</option><option>رسول حیدری</option><option>مهرداد نبی زاده</option><option>محمد ملکی</option><option>سامان نادی</option><option>محمد رحمت پور</option></select></label>
@@ -80,7 +80,7 @@
 </section>
 <section class="panel"><div class="section-title"><h2>گزارش‌های ثبت‌شده</h2><div><button class="button secondary" id="refresh" type="button">به‌روزرسانی</button> <button class="button secondary" id="export-excel" type="button">خروجی اکسل</button> <button class="button secondary" id="go-home" type="button">بازگشت به صفحه اصلی</button> <button class="button primary" id="sync" type="button" disabled>همگام‌سازی با سرور</button></div></div><label>جستجوی گزارش<input id="axial-search" type="search" placeholder="نام اپراتور یا اکیپ، تاریخ، شماره گزارش"></label><div id="reports" class="reports"><p class="muted">گزارش‌های ذخیره‌شده در این دستگاه</p></div></section>
 </div>
-<div id="manual-panels" hidden></div>
+<div id="manual-panels" hidden></div><div id="technical-panels" hidden></div>
 </main>
 <template id="row-template"><div class="operation-row">
 <label class="wide">آدرس محل<input class="address" required placeholder="آدرس یا محدوده اجرای کار"></label>
@@ -88,13 +88,13 @@
 <label>لوکیشن انتهای کار<div class="gps-control"><input class="gps-end" readonly placeholder="انتخاب روی نقشه"><button type="button" class="gps-button" data-gps="end">انتخاب نقطه</button></div></label>
 <label>عرض خط‌کشی<select class="width-cm" required><option value="15">۱۵ سانتی‌متر</option><option value="20">۲۰ سانتی‌متر</option></select></label>
 <label>فام رنگ<select class="line-color" required><option value="سفید">سفید</option><option value="زرد">زرد</option></select></label>
-<label>نوع خط‌کشی<select class="marking-type" required><option value="ممتد">ممتد</option><option value="منقطع">منقطع</option><option value="کرکره‌ای">کرکره‌ای</option></select></label>
+<label>روش اجرا برای کارانه<select class="pay-method"><option value="">انتخاب روش اجرا</option><option>رنگ سرد محوری</option><option>رنگ گرم محوری</option><option>اکستروژن عرضی</option><option>اکستروژن طولی</option><option>اسکرید گرم</option><option>اسکرید دوجزیی</option><option>اسپری گرم</option></select></label><label>نوع خط‌کشی<select class="marking-type" required><option value="ممتد">ممتد</option><option value="منقطع">منقطع</option><option value="کرکره‌ای">کرکره‌ای</option></select></label>
 <label>تعداد خط<input class="line-count" type="number" min="1" step="1" value="1" required></label>
 <label>متراژ هر خط (متر)<input class="length" type="number" min="0" step="0.01" value="" required></label>
 <label>قسمت پر<input class="filled-parts" type="number" min="0" step="0.01" value="1"></label>
 <label>قسمت خالی<input class="empty-parts" type="number" min="0" step="0.01" value=""></label>
 <button type="button" class="remove-row">حذف</button></div></template>
 <script src="config.js"></script>
-<script src="v8.js"></script><script src="manual.js"></script><script src="app.js"></script>
+<script src="v8.js"></script><script src="manual.js"></script><script src="technical.js"></script><script src="app.js"></script>
 <script>if ("serviceWorker" in navigator && location.protocol !== "file:") navigator.serviceWorker.register("./sw.js").catch(() => {});</script>
 </body></html>

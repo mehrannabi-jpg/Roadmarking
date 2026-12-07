@@ -1,4 +1,4 @@
-const roleNames={admin:"مدیر",manager:"مسئول خط‌کشی",supervisor:"ناظر",operator:"اپراتور",warehouse:"انبار",viewer:"مشاهده‌گر"};
+const roleNames={admin:"مدیر",manager:"مسئول خط‌کشی",supervisor:"ناظر",operator:"اپراتور",warehouse:"انبار",viewer:"مشاهده‌گر",technical:"دفتر فنی"};
 async function loadUsers(){
  const box=document.getElementById("user-list");if(!currentUser()||currentUser().role!=="admin")return;
  try{const r=await fetch(API_BASE+"/api/admin/operators",{headers:authHeaders()});if(!r.ok)throw Error("دریافت کاربران ناموفق بود");const users=await r.json();box.replaceChildren();
@@ -45,7 +45,7 @@ async function saveXlsxFile(rows,name,target){
 function showWorkspaceTab(tab){
  const u=currentUser(),nav=document.getElementById("workspace-tabs");if(!nav)return;nav.hidden=!u;const admin=!!u&&u.role==="admin";document.getElementById("admin-tab").hidden=!admin;if(tab==="admin"&&!admin)tab="entry";if(u&&!["admin","operator","manager","supervisor"].includes(u.role)&&tab==="entry")tab="reports";
  for(const b of nav.querySelectorAll("button")){b.classList.toggle("active",b.dataset.tab===tab);b.setAttribute("aria-pressed",String(b.dataset.tab===tab));b.onclick=()=>showWorkspaceTab(b.dataset.tab);}
- const axial=document.getElementById("app-panels"),manual=document.getElementById("manual-panels");axial.hidden=!u||crewMode()!=="axial"||tab==="admin";manual.hidden=!u||crewMode()!=="manual"||tab==="admin";
+ const technical=document.getElementById("technical-panels");const techMode=crewMode()==="technical"||u?.role==="technical";if(techMode&&tab!=="admin")tab="reports";for(const b of nav.querySelectorAll("button")){if(b.dataset.tab==="entry")b.hidden=techMode;b.classList.toggle("active",b.dataset.tab===tab);}technical.hidden=!u||!techMode||tab==="admin"||!["admin","technical"].includes(u.role);if(!technical.hidden)renderTechnical();const axial=document.getElementById("app-panels"),manual=document.getElementById("manual-panels");axial.hidden=!u||techMode||crewMode()!=="axial"||tab==="admin";manual.hidden=!u||techMode||crewMode()!=="manual"||tab==="admin";
  document.getElementById("report-form").closest("section").hidden=tab!=="entry";document.getElementById("reports").closest("section").hidden=tab!=="reports";
  const entry=manual.querySelector(".manual-entry-panel"),reports=manual.querySelector(".manual-reports-panel");if(entry)entry.hidden=tab!=="entry";if(reports)reports.hidden=tab!=="reports";
  const ap=document.getElementById("admin-panel");ap.hidden=!u||!admin||tab!=="admin";let notice=document.getElementById("demo-admin-notice");if(!notice){notice=document.createElement("p");notice.id="demo-admin-notice";notice.textContent="مدیریت واقعی حساب‌ها پس از اتصال به سرور فعال می‌شود.";ap.prepend(notice);}notice.hidden=!LOCAL_DEMO;document.getElementById("operator-form").hidden=LOCAL_DEMO;

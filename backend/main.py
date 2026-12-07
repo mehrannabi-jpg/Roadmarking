@@ -70,6 +70,7 @@ class ReportItem(Base):
     report_id: Mapped[int] = mapped_column(ForeignKey("reports.id", ondelete="CASCADE"))
     address: Mapped[str] = mapped_column(String(300))
     marking_type: Mapped[str] = mapped_column(String(120))
+    pay_method: Mapped[str] = mapped_column(String(120), default="")
     width_cm: Mapped[int] = mapped_column(Integer, default=15)
     color: Mapped[str] = mapped_column(String(20), default="سفید")
     start_lat: Mapped[float | None] = mapped_column(Float, nullable=True)
@@ -113,6 +114,8 @@ with engine.begin() as connection:
         if name not in columns:
             connection.execute(text(sql))
     item_columns = {column["name"] for column in inspect(engine).get_columns("report_items")}
+    if "pay_method" not in item_columns:
+        connection.execute(text("ALTER TABLE report_items ADD COLUMN pay_method VARCHAR(120) NOT NULL DEFAULT ''"))
     if "filled_parts" not in item_columns:
         connection.execute(text("ALTER TABLE report_items ADD COLUMN filled_parts FLOAT NOT NULL DEFAULT 1"))
     if "empty_parts" not in item_columns:
@@ -137,6 +140,7 @@ with engine.begin() as connection:
 class ItemInput(BaseModel):
     address: str = Field(min_length=1, max_length=300)
     marking_type: str = Field(min_length=1, max_length=120)
+    pay_method: str = Field(default="", max_length=120)
     width_cm: int = Field(default=15, ge=15, le=20)
     color: str = Field(default="سفید", pattern="^(سفید|زرد)$")
     start_lat: float | None = Field(default=None, ge=-90, le=90)
@@ -187,7 +191,7 @@ class LoginInput(BaseModel):
     password: str = Field(min_length=1, max_length=200)
 
 class OperatorInput(BaseModel):
-    role: str = Field(default="operator", pattern="^(admin|manager|supervisor|operator|warehouse|viewer)$")
+    role: str = Field(default="operator", pattern="^(admin|manager|supervisor|operator|warehouse|viewer|technical)$")
     username: str = Field(min_length=3, max_length=80, pattern=r"^[a-zA-Z0-9_.-]+$")
     display_name: str = Field(min_length=1, max_length=120)
     password: str = Field(min_length=10, max_length=200)
@@ -204,6 +208,7 @@ class ItemOutput(BaseModel):
     id: int
     address: str
     marking_type: str
+    pay_method: str
     width_cm: int
     color: str
     start_lat: float | None
@@ -431,7 +436,7 @@ def create_report(payload: ReportInput, user: User = Depends(get_current_user), 
         vehicle_passenger=payload.vehicle_passenger, vehicle_nissan=payload.vehicle_nissan,
     )
     report.items = [ReportItem(
-        address=item.address.strip(), marking_type=item.marking_type.strip(),
+        address=item.address.strip(), marking_type=item.marking_type.strip(), pay_method=item.pay_method,
         width_cm=item.width_cm, color=item.color,
         start_lat=item.start_lat, start_lon=item.start_lon, end_lat=item.end_lat, end_lon=item.end_lon,
         length_m=item.length_m, white_rate_per_meter=0,
@@ -450,21 +455,21 @@ def create_report(payload: ReportInput, user: User = Depends(get_current_user), 
 @app.get("/api/reports", response_model=list[ReportOutput])
 def list_reports(limit: int = Query(default=100, ge=1, le=500), offset: int = Query(default=0, ge=0), user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> list[Report]:
     statement = select(Report).order_by(Report.report_date.desc(), Report.id.desc())
-    if user.role not in ("admin", "manager", "viewer", "warehouse"):
+    if user.role not in ("admin", "manager", "viewer", "warehouse", "technical"):
         statement = statement.where(Report.owner_user_id == user.id)
     return list(db.scalars(statement.offset(offset).limit(limit)).unique())
 
 @app.get("/api/reports/{report_id}", response_model=ReportOutput)
 def get_report(report_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> Report:
     report = db.get(Report, report_id)
-    if report is None or (user.role not in ("admin", "manager", "viewer", "warehouse") and report.owner_user_id != user.id):
+    if report is None or (user.role not in ("admin", "manager", "viewer", "warehouse", "technical") and report.owner_user_id != user.id):
         raise HTTPException(status_code=404, detail="گزارش پیدا نشد")
     return report
 
 
 class AccountUpdate(BaseModel):
     active: bool | None = None
-    role: str | None = Field(default=None, pattern="^(admin|manager|supervisor|operator|warehouse|viewer)$")
+    role: str | None = Field(default=None, pattern="^(admin|manager|supervisor|operator|warehouse|viewer|technical)$")
     password: str | None = Field(default=None, min_length=10, max_length=200)
 
 @app.post("/api/admin/users/{user_id}", response_model=UserOutput)
