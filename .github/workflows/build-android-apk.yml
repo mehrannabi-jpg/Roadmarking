@@ -39,6 +39,22 @@ jobs:
         run: |
           npx cap add android
           npx cap sync android
+      - name: Generate Android launcher icons from approved H33 artwork
+        run: |
+          python -m pip install Pillow
+          python - <<'PY'
+          from PIL import Image
+          from pathlib import Path
+          image = Image.open("frontend/hofmann-h33.jpg").convert("RGB")
+          root = Path("android/app/src/main/res")
+          for density, size in {"mdpi":48,"hdpi":72,"xhdpi":96,"xxhdpi":144,"xxxhdpi":192}.items():
+              folder = root / ("mipmap-" + density)
+              folder.mkdir(exist_ok=True)
+              for name in ("ic_launcher", "ic_launcher_round"):
+                  image.resize((size,size), Image.Resampling.LANCZOS).save(folder / (name + ".png"))
+          for path in (root / "mipmap-anydpi-v26").glob("ic_launcher*.xml"):
+              path.unlink()
+          PY
       - name: Restore permanent signing identity
         env:
           ROADMARKING_KEY: ${{ secrets.ROADMARKING_SIGNING_KEY_B64 }}
