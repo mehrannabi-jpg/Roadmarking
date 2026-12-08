@@ -3,8 +3,7 @@ name: Build Roadmarking Android APK
 on:
   workflow_dispatch:
   push:
-    branches:
-      - main
+    branches: [main]
     paths:
       - 'frontend/**'
       - 'package.json'
@@ -14,47 +13,87 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: roadmarking-android-build
+  cancel-in-progress: false
+
 jobs:
   build-apk:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: '22'
-
-      - name: Set up Java
-        uses: actions/setup-java@v4
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
-
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      - uses: android-actions/setup-android@v3
         with:
           packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
-
       - name: Install Capacitor dependencies
         run: npm install --no-audit --no-fund
-
-      - name: Create Android project
-        run: npx cap add android
-
-      - name: Sync web application
-        run: npx cap sync android
-
-      - name: Build debug APK
+      - name: Create and sync Android project
+        run: |
+          npx cap add android
+          npx cap sync android
+      - name: Restore permanent signing identity
+        env:
+          ROADMARKING_KEY: ${{ secrets.ROADMARKING_SIGNING_KEY_B64 }}
+        run: |
+          set -eu
+          if [ -z "$ROADMARKING_KEY" ]; then
+            echo "::error::Set repository Actions secret ROADMARKING_SIGNING_KEY_B64. Do not generate a different signing key for each build."
+            exit 1
+          fi
+          umask 077
+          mkdir -p "$HOME/.android"
+          printf '%s' "$ROADMARKING_KEY" | base64 --decode > "$HOME/.android/debug.keystore"
+          keytool -list -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey >/dev/null
+      - name: Assign monotonic Android version
+        env:
+          BUILD_NUMBER: ${{ github.run_number }}
+        run: |
+          python - <<'PY'
+          import os, re, pathlib
+          p = pathlib.Path('android/app/build.gradle')
+          s = p.read_text()
+          code = 170000 + int(os.environ['BUILD_NUMBER'])
+          sw = pathlib.Path('frontend/sw.js').read_text()
+          version = re.search(r'roadmarking-offline-v(\d+)', sw)
+          name = (version.group(1) if version else '17') + '.' + os.environ['BUILD_NUMBER']
+          s, a = re.subn(r'(?m)^\s*versionCode\s+\d+\s*$', f'        versionCode {code}', s)
+          s, b = re.subn(r'(?m)^\s*versionName\s+["\'][^"\']*["\']\s*$', f'        versionName "{name}"', s)
+          if (a,b) != (1,1):
+              raise SystemExit('Unable to set unique Android version')
+          p.write_text(s)
+          print(f'Android version {name} ({code})')
+          PY
+      - name: Build signed update APK
         working-directory: android
-        run: ./gradlew assembleDebug --no-daemon
-
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+      - name: Verify APK certificate and application identity
+        run: |
+          set -eu
+          APK=android/app/build/outputs/apk/debug/app-debug.apk
+          TOOLS="$ANDROID_HOME/build-tools/35.0.0"
+          "$TOOLS/apksigner" verify --print-certs "$APK" > "$RUNNER_TEMP/apk-cert.txt"
+          EXPECTED=$(keytool -list -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey | sed -n 's/.*SHA256: //p' | tr -d ':' | tr '[:upper:]' '[:lower:]')
+          ACTUAL=$(sed -n 's/.*certificate SHA-256 digest: //p' "$RUNNER_TEMP/apk-cert.txt" | head -n1 | tr '[:upper:]' '[:lower:]')
+          test -n "$EXPECTED" && test "$EXPECTED" = "$ACTUAL"
+          "$TOOLS/aapt" dump badging "$APK" | grep -q "package: name='ir.roadmarking.app'"
+          cp "$APK" roadmarking-update.apk
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: roadmarking-android-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: roadmarking-android-update
+          path: roadmarking-update.apk
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 30
+      - name: Remove temporary signing key
+        if: always()
+        run: rm -f "$HOME/.android/debug.keystore"
