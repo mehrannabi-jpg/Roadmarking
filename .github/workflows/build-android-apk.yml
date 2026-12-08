@@ -76,10 +76,14 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon
+      - name: Sign APK explicitly with permanent key
+        run: |
+          set -eu
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign --ks "$HOME/.android/debug.keystore" --ks-key-alias androiddebugkey --ks-pass pass:android --key-pass pass:android --out roadmarking-update.apk android/app/build/outputs/apk/debug/app-debug.apk
       - name: Verify APK certificate and application identity
         run: |
           set -eu
-          APK=android/app/build/outputs/apk/debug/app-debug.apk
+          APK=roadmarking-update.apk
           TOOLS="$ANDROID_HOME/build-tools/35.0.0"
           "$TOOLS/apksigner" verify --print-certs "$APK" > "$RUNNER_TEMP/apk-cert.txt"
           keytool -exportcert -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey -file "$RUNNER_TEMP/expected-cert.der"
@@ -96,7 +100,6 @@ jobs:
             echo "::error::Unexpected Android package identity"
             exit 1
           fi
-          cp "$APK" roadmarking-update.apk
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
