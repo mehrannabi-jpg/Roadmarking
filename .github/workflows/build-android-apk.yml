@@ -82,10 +82,20 @@ jobs:
           APK=android/app/build/outputs/apk/debug/app-debug.apk
           TOOLS="$ANDROID_HOME/build-tools/35.0.0"
           "$TOOLS/apksigner" verify --print-certs "$APK" > "$RUNNER_TEMP/apk-cert.txt"
-          EXPECTED=$(keytool -list -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey | sed -n 's/.*SHA256: //p' | tr -d ':' | tr '[:upper:]' '[:lower:]')
-          ACTUAL=$(sed -n 's/.*certificate SHA-256 digest: //p' "$RUNNER_TEMP/apk-cert.txt" | head -n1 | tr '[:upper:]' '[:lower:]')
-          test -n "$EXPECTED" && test "$EXPECTED" = "$ACTUAL"
-          "$TOOLS/aapt" dump badging "$APK" | grep -q "package: name='ir.roadmarking.app'"
+          keytool -exportcert -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey -file "$RUNNER_TEMP/expected-cert.der"
+          EXPECTED=$(sha256sum "$RUNNER_TEMP/expected-cert.der" | cut -d ' ' -f 1)
+          ACTUAL=$(awk -F ': ' '/Signer #1 certificate SHA-256 digest:/ {print $2; exit}' "$RUNNER_TEMP/apk-cert.txt" | tr -d '[:space:]:' | tr '[:upper:]' '[:lower:]')
+          echo "Expected signing certificate: $EXPECTED"
+          echo "Actual signing certificate: $ACTUAL"
+          if [ -z "$ACTUAL" ] || [ "$EXPECTED" != "$ACTUAL" ]; then
+            echo "::error::APK signing certificate mismatch"
+            exit 1
+          fi
+          "$TOOLS/aapt" dump badging "$APK" > "$RUNNER_TEMP/apk-badging.txt"
+          if ! grep -Fq "package: name='ir.roadmarking.app'" "$RUNNER_TEMP/apk-badging.txt"; then
+            echo "::error::Unexpected Android package identity"
+            exit 1
+          fi
           cp "$APK" roadmarking-update.apk
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
