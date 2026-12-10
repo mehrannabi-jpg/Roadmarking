@@ -6,12 +6,16 @@ import hmac
 import os
 import secrets
 from datetime import date, datetime, timedelta
-from typing import Generator
+from decimal import Decimal
+from typing import Generator, Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import Date, DateTime, Float, ForeignKey, Integer, String, create_engine, select, inspect, text
+from sqlalchemy import Date, DateTime, Float, ForeignKey, Integer, Numeric, String, create_engine, func, select, inspect, text, update
+from sqlalchemy.dialects.postgresql import insert as postgres_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship, sessionmaker
 
 DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./roadmarking-demo.db" if os.getenv("ROADMARKING_DEMO") == "1" else "sqlite:///./roadmarking.db")
@@ -41,6 +45,7 @@ class Report(Base):
     owner_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
     report_date: Mapped[date] = mapped_column(Date, index=True)
     region: Mapped[str] = mapped_column(String(100))
+    project_code: Mapped[str | None] = mapped_column(String(120), nullable=True)
     device_name: Mapped[str] = mapped_column(String(120), default="")
     operator: Mapped[str] = mapped_column(String(120))
     assistant_operator: Mapped[str] = mapped_column(String(120), default="")
@@ -71,6 +76,10 @@ class ReportItem(Base):
     address: Mapped[str] = mapped_column(String(300))
     marking_type: Mapped[str] = mapped_column(String(120))
     pay_method: Mapped[str] = mapped_column(String(120), default="")
+    material: Mapped[str] = mapped_column(String(120), default="")
+    primer: Mapped[bool] = mapped_column(default=False)
+    lacquer: Mapped[bool] = mapped_column(default=False)
+    glass_beads: Mapped[bool] = mapped_column(default=False)
     width_cm: Mapped[int] = mapped_column(Integer, default=15)
     color: Mapped[str] = mapped_column(String(20), default="سفید")
     start_lat: Mapped[float | None] = mapped_column(Float, nullable=True)
@@ -90,9 +99,42 @@ class ReportItem(Base):
     effective_length_m: Mapped[float] = mapped_column(Float, default=0)
     report: Mapped[Report] = relationship(back_populates="items")
 
+class WarehouseMaterial(Base):
+    __tablename__ = "warehouse_materials"
+    name: Mapped[str] = mapped_column(String(120), primary_key=True)
+    unit: Mapped[str] = mapped_column(String(32))
+    category: Mapped[str] = mapped_column(String(10), default="other")
+
+
+class WarehouseMovement(Base):
+    __tablename__ = "warehouse_movements"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    request_id: Mapped[str] = mapped_column(String(80), unique=True)
+    actor_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    kind: Mapped[str] = mapped_column(String(10))
+    crew_type: Mapped[str] = mapped_column(String(10))
+    destination: Mapped[str] = mapped_column(String(120))
+    project_code: Mapped[str] = mapped_column(String(120))
+    material: Mapped[str] = mapped_column(ForeignKey("warehouse_materials.name"))
+    quantity: Mapped[Decimal] = mapped_column(Numeric(18, 6))
+    balance: Mapped[Decimal] = mapped_column(Numeric(18, 6))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class WarehouseBalance(Base):
+    __tablename__ = "warehouse_balances"
+    crew_type: Mapped[str] = mapped_column(String(10), primary_key=True)
+    destination: Mapped[str] = mapped_column(String(120), primary_key=True)
+    project_code: Mapped[str] = mapped_column(String(120), primary_key=True)
+    material: Mapped[str] = mapped_column(ForeignKey("warehouse_materials.name"), primary_key=True)
+    quantity: Mapped[Decimal] = mapped_column(Numeric(18, 6), default=0)
+
+
 Base.metadata.create_all(bind=engine)
 with engine.begin() as connection:
     columns = {column["name"] for column in inspect(engine).get_columns("reports")}
+    if "project_code" not in columns:
+        connection.execute(text("ALTER TABLE reports ADD COLUMN project_code VARCHAR(120)"))
     if "client_id" not in columns:
         connection.execute(text("ALTER TABLE reports ADD COLUMN client_id VARCHAR(80)"))
     if "owner_user_id" not in columns:
@@ -114,6 +156,11 @@ with engine.begin() as connection:
         if name not in columns:
             connection.execute(text(sql))
     item_columns = {column["name"] for column in inspect(engine).get_columns("report_items")}
+    for name in ("primer", "lacquer", "glass_beads"):
+        if name not in item_columns:
+            connection.execute(text(f"ALTER TABLE report_items ADD COLUMN {name} BOOLEAN NOT NULL DEFAULT FALSE"))
+    if "material" not in item_columns:
+        connection.execute(text("ALTER TABLE report_items ADD COLUMN material VARCHAR(120) NOT NULL DEFAULT ''"))
     if "pay_method" not in item_columns:
         connection.execute(text("ALTER TABLE report_items ADD COLUMN pay_method VARCHAR(120) NOT NULL DEFAULT ''"))
     if "filled_parts" not in item_columns:
@@ -138,6 +185,10 @@ with engine.begin() as connection:
     connection.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_reports_client_id ON reports (client_id)"))
 
 class ItemInput(BaseModel):
+    material: str = Field(default="", max_length=120)
+    primer: bool = False
+    lacquer: bool = False
+    glass_beads: bool = False
     address: str = Field(min_length=1, max_length=300)
     marking_type: str = Field(min_length=1, max_length=120)
     pay_method: str = Field(default="", max_length=120)
@@ -158,6 +209,7 @@ class ReportInput(BaseModel):
     client_id: str | None = Field(default=None, max_length=80)
     report_date: date
     region: str = Field(min_length=1, max_length=100)
+    project_code: str | None = Field(default=None, max_length=120)
     device_name: str = Field(default="ثبت نشده", min_length=1, max_length=120)
     operator: str = Field(min_length=1, max_length=120)
     assistant_operator: str = Field(default="", max_length=120)
@@ -197,6 +249,7 @@ class OperatorInput(BaseModel):
     password: str = Field(min_length=10, max_length=200)
 
 class UserOutput(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
     id: int
     username: str
     display_name: str
@@ -204,6 +257,10 @@ class UserOutput(BaseModel):
     active: bool
 
 class ItemOutput(BaseModel):
+    material: str
+    primer: bool
+    lacquer: bool
+    glass_beads: bool
     model_config = ConfigDict(from_attributes=True)
     id: int
     address: str
@@ -232,6 +289,7 @@ class ReportOutput(BaseModel):
     id: int
     report_date: date
     region: str
+    project_code: str | None
     device_name: str
     operator: str
     assistant_operator: str
@@ -376,6 +434,131 @@ def deactivate_operator(user_id: int, _: User = Depends(require_admin), db: Sess
     db.refresh(user)
     return user
 
+
+class MaterialInput(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    name: str = Field(min_length=1, max_length=120)
+    unit: str = Field(min_length=1, max_length=32)
+    category: Literal["cold", "hot", "dual", "other"] = "other"
+
+
+class MovementInput(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    request_id: str = Field(min_length=1, max_length=80)
+    kind: Literal["received", "consumed", "returned"]
+    crew_type: Literal["manual", "axial"]
+    destination: str = Field(min_length=1, max_length=120)
+    project_code: str = Field(min_length=1, max_length=120)
+    material: str = Field(min_length=1, max_length=120)
+    quantity: Decimal = Field(gt=0, max_digits=15, decimal_places=6)
+
+
+class MovementOutput(MovementInput):
+    id: int
+    model_config = ConfigDict(from_attributes=True)
+    balance: Decimal
+    created_at: datetime
+
+
+@app.get("/api/warehouse/materials", response_model=list[MaterialInput])
+def warehouse_materials(_: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    return db.scalars(select(WarehouseMaterial).order_by(WarehouseMaterial.name)).all()
+
+
+@app.post("/api/warehouse/materials", response_model=MaterialInput, status_code=201)
+def add_warehouse_material(payload: MaterialInput, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    if user.role not in ("admin", "warehouse"):
+        raise HTTPException(403, "فقط انباردار یا مدیر می‌تواند قلم تعریف کند")
+    item = WarehouseMaterial(**payload.model_dump())
+    db.add(item)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "این قلم قبلاً تعریف شده است") from None
+    return item
+
+
+@app.get("/api/warehouse/movements", response_model=list[MovementOutput])
+def warehouse_movements(
+    crew_type: Literal["manual", "axial"],
+    destination: str = Query(min_length=1, max_length=120),
+    project_code: str = Query(default="", max_length=120),
+    before_id: int | None = Query(default=None, gt=0),
+    _: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    query = select(WarehouseMovement).where(
+        WarehouseMovement.crew_type == crew_type,
+        WarehouseMovement.destination == destination,
+    )
+    if project_code:
+        query = query.where(WarehouseMovement.project_code == project_code)
+    if before_id:
+        query = query.where(WarehouseMovement.id < before_id)
+    return db.scalars(query.order_by(WarehouseMovement.id.desc()).limit(200)).all()
+
+
+@app.get("/api/warehouse/balances")
+def warehouse_balances(
+    crew_type: Literal["manual", "axial"],
+    destination: str = Query(min_length=1, max_length=120),
+    project_code: str = Query(default="", max_length=120),
+    _: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    query = select(WarehouseBalance).where(
+        WarehouseBalance.crew_type == crew_type,
+        WarehouseBalance.destination == destination,
+    )
+    if project_code:
+        query = query.where(WarehouseBalance.project_code == project_code)
+    rows = db.scalars(query.order_by(WarehouseBalance.project_code, WarehouseBalance.material)).all()
+    return [{"project_code": r.project_code, "material": r.material, "balance": str(r.quantity)} for r in rows]
+
+
+@app.post("/api/warehouse/movements", response_model=MovementOutput, status_code=201)
+def add_warehouse_movement(payload: MovementInput, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    roles = ("admin", "warehouse") if payload.kind == "received" else ("admin", "manager", "supervisor", "operator")
+    if user.role not in roles:
+        raise HTTPException(403, "دسترسی ثبت این نوع گردش را ندارید")
+    data = payload.model_dump()
+    existing = db.scalar(select(WarehouseMovement).where(WarehouseMovement.request_id == payload.request_id))
+    if existing is not None:
+        if existing.actor_id == user.id and all(getattr(existing, key) == value for key, value in data.items()):
+            return existing
+        raise HTTPException(409, "شناسه ثبت تکراری است")
+    if db.get(WarehouseMaterial, payload.material) is None:
+        raise HTTPException(422, "قلم را ابتدا در انبار تعریف کنید")
+    movement = WarehouseMovement(**data, actor_id=user.id, balance=Decimal(0))
+    db.add(movement)
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        existing = db.scalar(select(WarehouseMovement).where(WarehouseMovement.request_id == payload.request_id))
+        if existing and existing.actor_id == user.id and all(getattr(existing, key) == value for key, value in data.items()):
+            return existing
+        raise HTTPException(409, "شناسه ثبت تکراری است") from None
+
+    key = {name: data[name] for name in ("crew_type", "destination", "project_code", "material")}
+    delta = payload.quantity if payload.kind == "received" else -payload.quantity
+    insert = sqlite_insert if db.bind.dialect.name == "sqlite" else postgres_insert
+    db.execute(insert(WarehouseBalance).values(**key, quantity=0).on_conflict_do_nothing(index_elements=list(key)))
+    balance = db.scalar(
+        update(WarehouseBalance).filter_by(**key)
+        .where(func.round(WarehouseBalance.quantity + delta, 6) >= 0)
+        .values(quantity=func.round(WarehouseBalance.quantity + delta, 6))
+        .returning(WarehouseBalance.quantity)
+    )
+    if balance is None:
+        db.rollback()
+        raise HTTPException(409, "موجودی این قلم برای اکیپ و پروژه کافی نیست")
+    movement.balance = balance
+    db.commit()
+    return movement
+
+
 @app.get("/api/inventory/current")
 def current_inventory(device_name: str = Query(default=""), _: User = Depends(get_current_user), db: Session = Depends(get_db)) -> dict:
     statement = select(Report).order_by(Report.created_at.desc(), Report.id.desc())
@@ -424,6 +607,7 @@ def create_report(payload: ReportInput, user: User = Depends(get_current_user), 
     report = Report(
         client_id=payload.client_id, owner_user_id=user.id,
         report_date=payload.report_date, region=payload.region.strip(),
+        project_code=(payload.project_code or "").strip() or None,
         device_name=payload.device_name.strip(), operator=payload.operator.strip(), assistant_operator=payload.assistant_operator.strip(),
         supervisor_name=payload.supervisor_name.strip() or user.display_name,
         white_opening=white_opening, white_received=payload.white_received,
@@ -437,6 +621,7 @@ def create_report(payload: ReportInput, user: User = Depends(get_current_user), 
     )
     report.items = [ReportItem(
         address=item.address.strip(), marking_type=item.marking_type.strip(), pay_method=item.pay_method,
+        material=item.material.strip(), primer=item.primer, lacquer=item.lacquer, glass_beads=item.glass_beads,
         width_cm=item.width_cm, color=item.color,
         start_lat=item.start_lat, start_lon=item.start_lon, end_lat=item.end_lat, end_lon=item.end_lon,
         length_m=item.length_m, white_rate_per_meter=0,
