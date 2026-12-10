@@ -55,7 +55,7 @@ function updateAuthView() {
   supervisorInput.readOnly = false;
   supervisorInput.placeholder = "";
   if(LOCAL_DEMO) document.getElementById("login-panel").querySelector(".hint").textContent="نسخه آزمایشی بدون سرور؛ ورود admin / admin. اطلاعات آزمایشی جداگانه ذخیره می‌شوند. مدیریت واقعی کاربران پس از اتصال سرور فعال است.";
-  showWorkspaceTab("entry"); updateSyncStatus(); if(!LOCAL_DEMO && user?.role==="admin") loadUsers(); else document.getElementById("user-list").replaceChildren();
+  showWorkspaceTab(user?.role==="warehouse"?"warehouse":"entry"); updateSyncStatus(); if(!LOCAL_DEMO && user?.role==="admin") loadUsers(); else document.getElementById("user-list").replaceChildren();
 }
 async function login(event) {
   event.preventDefault();
@@ -87,6 +87,7 @@ async function login(event) {
   } catch (error) { message.textContent = error.message || "ارتباط با سرور برقرار نشد."; }
 }
 function logout() {
+  materialCatalogRequest=null;
   sessionStorage.removeItem(TOKEN_KEY); sessionStorage.removeItem(USER_KEY); document.getElementById("manual-panels").replaceChildren();document.getElementById("technical-panels").replaceChildren();
   remoteReportsCache=[]; remoteInventoryCache=null; form.reset(); rows.replaceChildren(); addRow(); document.getElementById("report-date").value=jalaliToday(); updateAuthView(); renderReports([]); document.getElementById("login-message").textContent="از حساب خارج شدید.";
 }
@@ -112,6 +113,8 @@ function addRow() {
   const fragment = template.content.cloneNode(true);
   fragment.querySelector(".remove-row").addEventListener("click", event => { event.currentTarget.closest(".operation-row").remove(); updateTotals(); });
   fragment.querySelectorAll(".gps-button").forEach(button=>button.addEventListener("click",()=>chooseMapPoint(button.closest(".operation-row"),button.dataset.gps)));
+  const operation = fragment.querySelector(".operation-row");
+  configureAxialMaterials(operation);
   const type = fragment.querySelector(".marking-type");
   const filled = fragment.querySelector(".filled-parts"), empty = fragment.querySelector(".empty-parts");
   const toggleParts = () => {
@@ -137,6 +140,10 @@ function collectRows() {
       end_lat: row.dataset.endLat?Number(row.dataset.endLat):null, end_lon: row.dataset.endLon?Number(row.dataset.endLon):null,
       width_cm: Number(row.querySelector(".width-cm").value),
       color: row.querySelector(".line-color").value,
+      material: row.querySelector(".line-material").value,
+      primer: row.querySelector(".line-primer").checked,
+      lacquer: row.querySelector(".line-lacquer").checked,
+      glass_beads: row.querySelector(".line-glass-beads").checked,
       marking_type: row.querySelector(".marking-type").value, pay_method: row.querySelector(".pay-method").value,
       length_m: number(".length", row),
       line_count: Math.max(1, Math.floor(number(".line-count", row))),
@@ -226,11 +233,11 @@ function escapeHtml(value){return String(value??"").replace(/[&<>"']/g,ch=>({"&"
 function printReport(report,autoPrint){
  const colorLengths=colorEffectiveLengths(report.items),whiteAvg=averageConsumption(report.white_consumed,colorLengths.white),yellowAvg=averageConsumption(report.yellow_consumed,colorLengths.yellow);
  const gps=(lat,lon)=>lat!=null&&lon!=null?Number(lat).toFixed(6)+', '+Number(lon).toFixed(6):'—';
- const rowsHtml=(report.items||[]).map((item,i)=>{const total=Number(item.total_length_m??item.length_m*(item.line_count||1)),useful=Number(item.effective_length_m??total*Number(item.fill_ratio??1));return '<tr><td>'+fa(i+1)+'</td><td>'+escapeHtml(item.address)+'</td><td>'+fa(item.width_cm??15)+'</td><td>'+escapeHtml(item.color||'—')+'</td><td>'+escapeHtml(item.marking_type)+'</td><td>'+fa(item.line_count||1)+'</td><td>'+fa(item.length_m)+'</td><td>'+fa(total)+'</td><td>'+fa(item.filled_parts??1)+'</td><td>'+fa(item.empty_parts??0)+'</td><td>'+fa(useful)+'</td><td>'+gps(item.start_lat,item.start_lon)+'</td><td>'+gps(item.end_lat,item.end_lon)+'</td></tr>';}).join('');
+ const rowsHtml=(report.items||[]).map((item,i)=>{const total=Number(item.total_length_m??item.length_m*(item.line_count||1)),useful=Number(item.effective_length_m??total*Number(item.fill_ratio??1));return '<tr><td>'+fa(i+1)+'</td><td>'+escapeHtml(item.address)+'</td><td>'+fa(item.width_cm??15)+'</td><td>'+escapeHtml(item.color||'—')+'</td><td>'+escapeHtml(item.marking_type)+'</td><td>'+fa(item.line_count||1)+'</td><td>'+fa(item.length_m)+'</td><td>'+fa(total)+'</td><td>'+fa(item.filled_parts??1)+'</td><td>'+fa(item.empty_parts??0)+'</td><td>'+fa(useful)+'</td><td>'+gps(item.start_lat,item.start_lon)+'</td><td>'+gps(item.end_lat,item.end_lon)+'</td><td>'+escapeHtml(item.material||'—')+'</td><td>'+[item.primer?'پرایمر':'',item.lacquer?'لاک':'',item.glass_beads?'گلاسبید':''].filter(Boolean).join('، ')+'</td></tr>';}).join('');
  const doc='<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><title>گزارش خط‌کشی</title><style>@page{size:A4 landscape;margin:8mm}*{box-sizing:border-box}body{font-family:Tahoma,Arial,sans-serif;color:#17251e;font-size:10px;direction:rtl}h1{text-align:center;font-size:17px;margin:0 0 12px}.meta,.stock{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:8px 0}.meta div,.stock div{border:1px solid #bbb;padding:6px}.stock{grid-template-columns:repeat(4,1fr)}table{width:100%;border-collapse:collapse;margin:10px 0}th,td{border:1px solid #888;padding:4px 3px;text-align:center;font-size:9px}th{background:#e8eee9}.sum{font-weight:bold;border:1px solid #888;padding:7px;margin-top:7px}</style></head><body><h1>گزارش روزانه عملیات خط‌کشی معابر</h1>'+
- '<div class="meta"><div>تاریخ: '+isoToJalali(report.report_date)+'</div><div>دستگاه: '+escapeHtml(report.device_name||'—')+'</div><div>منطقه: '+escapeHtml(report.region||'—')+'</div><div>اپراتور: '+escapeHtml(report.operator||'—')+'</div><div>کمک‌اپراتور: '+escapeHtml(report.assistant_operator||'—')+'</div><div>ناظر: '+escapeHtml(report.supervisor_name||'—')+'</div><div>اکیپ خط‌نگهدار: '+escapeHtml(report.line_maintenance_team||'—')+'</div><div>تعداد نفرات: '+fa(report.line_maintenance_count||0)+'</div><div>خودرو: '+(report.vehicle_passenger?'سواری ':'')+(report.vehicle_nissan?'نیسان':'')+'</div></div>'+
+ '<div class="meta"><div>تاریخ: '+isoToJalali(report.report_date)+'</div><div>دستگاه: '+escapeHtml(report.device_name||'—')+'</div><div>منطقه: '+escapeHtml(report.region||'—')+'</div><div>کد پروژه: '+escapeHtml(projectCode(report))+'</div><div>اپراتور: '+escapeHtml(report.operator||'—')+'</div><div>کمک‌اپراتور: '+escapeHtml(report.assistant_operator||'—')+'</div><div>ناظر: '+escapeHtml(report.supervisor_name||'—')+'</div><div>اکیپ خط‌نگهدار: '+escapeHtml(report.line_maintenance_team||'—')+'</div><div>تعداد نفرات: '+fa(report.line_maintenance_count||0)+'</div><div>خودرو: '+(report.vehicle_passenger?'سواری ':'')+(report.vehicle_nissan?'نیسان':'')+'</div></div>'+
  '<div class="stock"><div>سفید؛ قبلی: '+fa(report.white_opening)+'</div><div>سفید؛ دریافتی: '+fa(report.white_received)+'</div><div>سفید؛ مصرف: '+fa(report.white_consumed)+'</div><div>سفید؛ مانده: '+fa(report.white_balance)+'</div><div>زرد؛ قبلی: '+fa(report.yellow_opening)+'</div><div>زرد؛ دریافتی: '+fa(report.yellow_received)+'</div><div>زرد؛ مصرف: '+fa(report.yellow_consumed)+'</div><div>زرد؛ مانده: '+fa(report.yellow_balance)+'</div><div>تینر؛ قبلی: '+fa(report.thinner_opening)+'</div><div>تینر؛ دریافتی: '+fa(report.thinner_received)+'</div><div>تینر؛ مصرف: '+fa(report.thinner_consumed)+'</div><div>تینر؛ مانده: '+fa(report.thinner_balance)+'</div></div>'+
- '<table><thead><tr><th>ردیف</th><th>آدرس</th><th>عرض</th><th>رنگ</th><th>نوع</th><th>تعداد</th><th>هر خط</th><th>مجموع</th><th>پر</th><th>خالی</th><th>مفید</th><th>GPS شروع</th><th>GPS پایان</th></tr></thead><tbody>'+rowsHtml+'</tbody></table><div class="sum">جمع کل طول مفید: '+fa(effectiveTotal(report.items))+' متر</div><div class="sum">میانگین مصرف سفید: '+(whiteAvg===null?'—':fa(whiteAvg)+' گرم/متر')+' | میانگین مصرف زرد: '+(yellowAvg===null?'—':fa(yellowAvg)+' گرم/متر')+'</div></body></html>';
+ '<table><thead><tr><th>ردیف</th><th>آدرس</th><th>عرض</th><th>رنگ</th><th>نوع</th><th>تعداد</th><th>هر خط</th><th>مجموع</th><th>پر</th><th>خالی</th><th>مفید</th><th>GPS شروع</th><th>GPS پایان</th><th>قلم مصرفی</th><th>افزودنی‌ها</th></tr></thead><tbody>'+rowsHtml+'</tbody></table><div class="sum">جمع کل طول مفید: '+fa(effectiveTotal(report.items))+' متر</div><div class="sum">میانگین مصرف سفید: '+(whiteAvg===null?'—':fa(whiteAvg)+' گرم/متر')+' | میانگین مصرف زرد: '+(yellowAvg===null?'—':fa(yellowAvg)+' گرم/متر')+'</div></body></html>';
  const overlay=document.createElement('div');overlay.className='print-overlay';
  const toolbar=document.createElement('div');toolbar.className='print-toolbar';
  const label=document.createElement('strong');label.textContent='پیش‌نمایش گزارش';
@@ -241,20 +248,24 @@ function printReport(report,autoPrint){
  closeBtn.addEventListener('click',()=>overlay.remove());
  if(autoPrint)frame.addEventListener('load',()=>setTimeout(()=>{try{frame.contentWindow.focus();frame.contentWindow.print();}catch(error){}},600),{once:true});
 }
+function filteredAxialReports(reports,remoteReports){
+ const all=new Map();for(const r of [...remoteReports,...reports]){const k=r.server_id?"s"+r.server_id:remoteReports.includes(r)?"s"+r.id:"l"+r.id;all.set(k,r);}
+ const search=document.getElementById("axial-search").value;
+ const project=document.getElementById("axial-project").value;
+ return sortEntries([...all.values()].filter(r=>matchesProject(r,project)&&reportSearch([isoToJalali(r.report_date),r.operator,r.device_name,r.report_no||r.id,r.region],search)),document.getElementById("axial-sort").value);
+}
 function renderReports(reports,remoteReports=[]){
- const target=document.getElementById("reports");target.replaceChildren();const all=new Map();for(const r of [...remoteReports,...reports]){const k=r.server_id?"s"+r.server_id:remoteReports.includes(r)?"s"+r.id:"l"+r.id;all.set(k,r);}
- const search=document.getElementById("axial-search")?.value||"";
- for(const r of sortEntries([...all.values()],document.getElementById("axial-sort")?.value)){const no=r.report_no||r.id;const date=isoToJalali(r.report_date);if(!reportSearch([date,r.operator,r.device_name,no,r.region],search))continue;target.append(reportSummary([date,r.operator||r.device_name,fa(no),r.region+" | "+projectCode(r)],[["نمایش",()=>printReport(r,false)],["چاپ / PDF",()=>printReport(r,true)],["اکسل",()=>exportReportsExcel([r])]]));}
+ const target=document.getElementById("reports");target.replaceChildren();
+ for(const r of filteredAxialReports(reports,remoteReports)){const no=r.report_no||r.id;const date=isoToJalali(r.report_date);target.append(reportSummary([date,r.operator||r.device_name,fa(no),r.region+" | "+projectCode(r)],[["نمایش",()=>printReport(r,false)],["چاپ / PDF",()=>printReport(r,true)],["اکسل",()=>exportReportsExcel([r])]]));}
  if(!target.children.length)target.textContent="گزارشی یافت نشد.";
 }
 async function exportReportsExcel(selected){
- const byId=new Map();
- [...remoteReportsCache,...readReports()].forEach(report=>{const key=report.server_id?"server-"+report.server_id:remoteReportsCache.includes(report)?"server-"+report.id:report.id?"local-"+report.id:report.client_id||JSON.stringify(report);byId.set(key,report);});
- const all=Array.isArray(selected)?selected:[...byId.values()];if(!all.length){statusEl.textContent="گزارشی برای خروجی گرفتن وجود ندارد.";return;}
- const headers=["شماره گزارش","تاریخ شمسی","دستگاه","منطقه","کد پروژه","اپراتور","کمک اپراتور","ناظر","اکیپ خط‌نگهدار","تعداد نفرات","سواری","نیسان","موجودی قبلی سفید","دریافتی سفید","مصرف سفید","مانده سفید","موجودی قبلی زرد","دریافتی زرد","مصرف زرد","مانده زرد","موجودی قبلی تینر","دریافتی تینر","مصرف تینر","مانده تینر","آدرس","عرض سانتی‌متر","رنگ","نوع خط‌کشی","تعداد خط","متراژ هر خط","مجموع متراژ","قسمت پر","قسمت خالی","طول مفید","GPS ابتدای کار","GPS انتهای کار"];
+ const all=Array.isArray(selected)?selected:filteredAxialReports(readReports(),remoteReportsCache);if(!all.length){statusEl.textContent="گزارشی برای خروجی گرفتن وجود ندارد.";return;}
+ const headers=["شماره گزارش","تاریخ شمسی","دستگاه","منطقه","کد پروژه","اپراتور","کمک اپراتور","ناظر","اکیپ خط‌نگهدار","تعداد نفرات","سواری","نیسان","موجودی قبلی سفید","دریافتی سفید","مصرف سفید","مانده سفید","موجودی قبلی زرد","دریافتی زرد","مصرف زرد","مانده زرد","موجودی قبلی تینر","دریافتی تینر","مصرف تینر","مانده تینر","آدرس","عرض سانتی‌متر","رنگ","نوع خط‌کشی","تعداد خط","متراژ هر خط","مجموع متراژ","قسمت پر","قسمت خالی","طول مفید","GPS ابتدای کار","GPS انتهای کار","قلم مصرفی","پرایمر","لاک","گلاسبید"];
  const lines=[headers];
- all.forEach(report=>(report.items||[]).forEach(item=>lines.push([report.report_no||report.id,isoToJalali(report.report_date),report.device_name,report.region,projectCode(report),report.operator,report.assistant_operator,report.supervisor_name,report.line_maintenance_team,report.line_maintenance_count,report.vehicle_passenger?"بله":"خیر",report.vehicle_nissan?"بله":"خیر",report.white_opening,report.white_received,report.white_consumed,report.white_balance,report.yellow_opening,report.yellow_received,report.yellow_consumed,report.yellow_balance,report.thinner_opening,report.thinner_received,report.thinner_consumed,report.thinner_balance,item.address,item.width_cm,item.color,item.marking_type,item.line_count,item.length_m,item.total_length_m??item.length_m*(item.line_count||1),item.filled_parts,item.empty_parts,item.effective_length_m,item.start_lat!=null&&item.start_lon!=null?item.start_lat+", "+item.start_lon:"",item.end_lat!=null&&item.end_lon!=null?item.end_lat+", "+item.end_lon:""])));
- try{await saveXlsxFile(lines,"roadmarking-"+jalaliToday().replaceAll("/","-")+".xlsx",document.getElementById("reports"));}catch(e){alert(e.message);}
+ all.forEach(report=>(report.items||[]).forEach(item=>lines.push([report.report_no||report.id,isoToJalali(report.report_date),report.device_name,report.region,projectCode(report),report.operator,report.assistant_operator,report.supervisor_name,report.line_maintenance_team,report.line_maintenance_count,report.vehicle_passenger?"بله":"خیر",report.vehicle_nissan?"بله":"خیر",report.white_opening,report.white_received,report.white_consumed,report.white_balance,report.yellow_opening,report.yellow_received,report.yellow_consumed,report.yellow_balance,report.thinner_opening,report.thinner_received,report.thinner_consumed,report.thinner_balance,item.address,item.width_cm,item.color,item.marking_type,item.line_count,item.length_m,item.total_length_m??item.length_m*(item.line_count||1),item.filled_parts,item.empty_parts,item.effective_length_m,item.start_lat!=null&&item.start_lon!=null?item.start_lat+", "+item.start_lon:"",item.end_lat!=null&&item.end_lon!=null?item.end_lat+", "+item.end_lon:"",item.material,yesNo(item.primer),yesNo(item.lacquer),yesNo(item.glass_beads)])));
+ const inventory=all.map(r=>[r.report_no||r.id,isoToJalali(r.report_date),r.device_name,r.region,projectCode(r), ...["white","yellow","thinner"].flatMap(material=>["opening","received","consumed","balance"].map(field=>r[material+"_"+field]))]);
+ try{await saveXlsxFile([{name:"عملیات",rows:lines.map(row=>[...row.slice(0,12),...row.slice(24)]),totals:[18,21]},{name:"موجودی گزارش",rows:[[...headers.slice(0,5),...headers.slice(12,24)],...inventory],totals:[6,7,10,11,14,15]}],"roadmarking-"+jalaliToday().replaceAll("/","-")+".xlsx",document.getElementById("reports"));}catch(e){alert(e.message);}
 }
 async function loadReports(){
  const local=readReports();let remote=[];if(!currentUser())return;
@@ -273,18 +284,23 @@ function updateSyncStatus(){
 async function syncReports(){
  if(!API_BASE||!token()){statusEl.textContent="برای همگام‌سازی ابتدا وارد حساب شوید.";return;}if(!navigator.onLine){statusEl.textContent="برای همگام‌سازی، اینترنت گوشی را وصل کنید.";return;}
  const reports=readReports();let synced=0;
- for(const report of reports){if(report.synced)continue;const clientId=report.client_id||("local-"+report.id),payload={client_id:clientId,report_date:report.report_date,region:report.region,device_name:report.device_name||"ثبت نشده",operator:report.operator,assistant_operator:report.assistant_operator||"",supervisor_name:report.supervisor_name||"",white_received:report.white_received,yellow_received:report.yellow_received,white_consumed:report.white_consumed,yellow_consumed:report.yellow_consumed,thinner_received:report.thinner_received,thinner_consumed:report.thinner_consumed,line_maintenance_team:report.line_maintenance_team,line_maintenance_count:report.line_maintenance_count,vehicle_passenger:report.vehicle_passenger,vehicle_nissan:report.vehicle_nissan,items:report.items.map(({address,start_lat,start_lon,end_lat,end_lon,width_cm,color,marking_type,pay_method,length_m,line_count,filled_parts,empty_parts})=>({address,start_lat,start_lon,end_lat,end_lon,width_cm:width_cm||15,color:color||"سفید",marking_type,pay_method,length_m,line_count:line_count||1,filled_parts,empty_parts}))};
+ for(const report of reports){if(report.synced)continue;const clientId=report.client_id||("local-"+report.id),payload={client_id:clientId,report_date:report.report_date,region:report.region,project_code:report.project_code,device_name:report.device_name||"ثبت نشده",operator:report.operator,assistant_operator:report.assistant_operator||"",supervisor_name:report.supervisor_name||"",white_received:report.white_received,yellow_received:report.yellow_received,white_consumed:report.white_consumed,yellow_consumed:report.yellow_consumed,thinner_received:report.thinner_received,thinner_consumed:report.thinner_consumed,line_maintenance_team:report.line_maintenance_team,line_maintenance_count:report.line_maintenance_count,vehicle_passenger:report.vehicle_passenger,vehicle_nissan:report.vehicle_nissan,items:report.items.map(({address,start_lat,start_lon,end_lat,end_lon,width_cm,color,marking_type,pay_method,length_m,line_count,filled_parts,empty_parts})=>({address,start_lat,start_lon,end_lat,end_lon,width_cm:width_cm||15,color:color||"سفید",marking_type,pay_method,length_m,line_count:line_count||1,filled_parts,empty_parts}))};
   try{const response=await fetch(API_BASE+"/api/reports",{method:"POST",headers:authHeaders({"Content-Type":"application/json"}),body:JSON.stringify(payload)});if(response.status===401){logout();throw new Error("نشست پایان یافته؛ دوباره وارد شوید.");}const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data.detail||"ثبت در سرور ناموفق بود");report.synced=true;report.server_id=data.id;report.client_id=clientId;synced++;saveReports(reports);}catch(error){statusEl.textContent=error.message||"همگام‌سازی کامل نشد؛ اطلاعات روی گوشی محفوظ است.";break;}
  }
  if(synced)statusEl.textContent=fa(synced)+" گزارش با موفقیت به سرور ارسال شد.";updateSyncStatus();await loadReports();
 }
 document.getElementById("login-form").addEventListener("submit",login);
+document.getElementById("open-axial-warehouse").onclick=()=>showWorkspaceTab("warehouse",{
+ crew_type:"axial",destination:document.getElementById("device-name").value,
+ project_code:projectCode({region:document.getElementById("region").value})
+});
 document.getElementById("logout").addEventListener("click",logout);
 document.getElementById("operator-form").addEventListener("submit",createOperator);
 form.addEventListener("input",updateTotals);
 ["white-received","yellow-received","white-consumed","yellow-consumed"].forEach(id=>document.getElementById(id).addEventListener("input",updateTotals));
 document.getElementById("add-row").addEventListener("click",addRow);
 document.getElementById("refresh").addEventListener("click",loadReports);
+document.getElementById("axial-project").addEventListener("input",()=>renderReports(readReports(),remoteReportsCache));
 document.getElementById("export-excel").addEventListener("click",exportReportsExcel);
 document.getElementById("go-home").addEventListener("click",()=>{showWorkspaceTab("entry");document.getElementById("report-form").scrollIntoView({behavior:"smooth",block:"start"});});
 document.getElementById("sync").addEventListener("click",syncReports);

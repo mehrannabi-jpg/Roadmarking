@@ -19,11 +19,47 @@ function chooseMapPoint(row,kind){
  btn("+",()=>{zoom=Math.min(19,zoom+1);draw();});btn("−",()=>{zoom=Math.max(3,zoom-1);draw();});btn("GPS گوشی",()=>{if(!navigator.geolocation){info.textContent="GPS در دسترس نیست";return;}navigator.geolocation.getCurrentPosition(p=>{lat=p.coords.latitude;lon=p.coords.longitude;chosen=[lat,lon];draw();},()=>{info.textContent="GPS در دسترس نیست؛ نقطه را دستی انتخاب کنید.";},{enableHighAccuracy:true,timeout:15000});});
  btn("ثبت نقطه",()=>{if(!chosen){info.textContent="ابتدا نقطه را انتخاب کنید.";return;}const [a,b]=chosen;row.dataset[kind+"Lat"]=String(a);row.dataset[kind+"Lon"]=String(b);row.querySelector(".gps-"+kind).value=a.toFixed(6)+", "+b.toFixed(6);overlay.remove();});btn("بازگشت",()=>overlay.remove());const credit=document.createElement("a");credit.href="https://www.openstreetmap.org/copyright";credit.target="_blank";credit.rel="noopener";credit.textContent="© OpenStreetMap contributors";overlay.append(bar,info,canvas,credit);if(row.dataset[kind+"Lat"])chosen=[lat,lon];requestAnimationFrame(draw);
 }
-function makeXlsx(rows){
- const enc=new TextEncoder(), xml=s=>String(s??"").replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g,"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
- const col=i=>{let s="";for(i++;i;i=Math.floor((i-1)/26))s=String.fromCharCode(65+(i-1)%26)+s;return s;};
- const sheet='<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0" rightToLeft="1"/></sheetViews><sheetData>'+rows.map((r,i)=>'<row r="'+(i+1)+'">'+r.map((v,j)=>{const ref=col(j)+(i+1);return typeof v==="number"&&Number.isFinite(v)?'<c r="'+ref+'"><v>'+v+'</v></c>':'<c r="'+ref+'" t="inlineStr"><is><t xml:space="preserve">'+xml(v)+'</t></is></c>';}).join("")+'</row>').join("")+'</sheetData></worksheet>';
- const files={"[Content_Types].xml":'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>',"_rels/.rels":'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>',"xl/workbook.xml":'<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="گزارش" sheetId="1" r:id="rId1"/></sheets></workbook>',"xl/_rels/workbook.xml.rels":'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>',"xl/worksheets/sheet1.xml":sheet};
+function makeXlsx(workbook){
+ const enc=new TextEncoder();
+ const xml=value=>String(value??"").replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g,"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+ function col(index){
+  let name="";
+  for(let i=index+1;i;i=Math.floor((i-1)/26))name=String.fromCharCode(65+(i-1)%26)+name;
+  return name;
+ }
+ const ns="http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+ const rel="http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+ const pkg="http://schemas.openxmlformats.org/package/2006/relationships";
+ const types="application/vnd.openxmlformats-officedocument.spreadsheetml";
+ const sheets=Array.isArray(workbook[0])?[{name:"گزارش",rows:workbook}]:workbook;
+ const files={
+  "[Content_Types].xml":'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="'+types+'.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="'+types+'.styles+xml"/>'+sheets.map((_,i)=>'<Override PartName="/xl/worksheets/sheet'+(i+1)+'.xml" ContentType="'+types+'.worksheet+xml"/>').join("")+'</Types>',
+  "_rels/.rels":'<Relationships xmlns="'+pkg+'"><Relationship Id="rId1" Type="'+rel+'/officeDocument" Target="xl/workbook.xml"/></Relationships>',
+  "xl/workbook.xml":'<workbook xmlns="'+ns+'" xmlns:r="'+rel+'"><bookViews><workbookView/></bookViews><sheets>'+sheets.map(({name},i)=>'<sheet name="'+xml(name)+'" sheetId="'+(i+1)+'" r:id="rId'+(i+1)+'"/>').join("")+'</sheets></workbook>',
+  "xl/_rels/workbook.xml.rels":'<Relationships xmlns="'+pkg+'">'+sheets.map((_,i)=>'<Relationship Id="rId'+(i+1)+'" Type="'+rel+'/worksheet" Target="worksheets/sheet'+(i+1)+'.xml"/>').join("")+'<Relationship Id="styles" Type="'+rel+'/styles" Target="styles.xml"/></Relationships>',
+  "xl/styles.xml":'<styleSheet xmlns="'+ns+'"><fonts count="3"><font><sz val="11"/><name val="Tahoma"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Tahoma"/></font><font><b/><sz val="11"/><color rgb="FF13372A"/><name val="Tahoma"/></font></fonts><fills count="5"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF17534B"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFEAF4F0"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFCBE5D6"/></patternFill></fill></fills><borders count="2"><border/><border>'+["left","right","top","bottom"].map(side=>'<'+side+' style="thin"><color rgb="FFD7E1DF"/></'+side+'>').join("")+'</border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="4">'+[[0,0],[1,2],[0,3],[2,4]].map(([font,fill])=>'<xf numFmtId="0" fontId="'+font+'" fillId="'+fill+'" borderId="1" xfId="0" applyAlignment="1"><alignment horizontal="right" vertical="center" readingOrder="2"/></xf>').join("")+'</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>'
+ };
+ sheets.forEach(({rows,totals=[],summary=false},index)=>{
+  const width=rows[0].length;
+  const lastData=rows.length;
+  const totalRow=totals.length?Array.from({length:width},(_,i)=>i===0?"جمع کل":totals.includes(i)?{formula:lastData>1?"SUM("+col(i)+"2:"+col(i)+lastData+")":"0",value:rows.slice(1).reduce((sum,r)=>sum+(typeof r[i]==="number"?r[i]:0),0)}:""):null;
+  const data=totalRow?[...rows,totalRow]:rows;
+  const cols=rows[0].map((heading,i)=>{
+   const size=rows.reduce((max,row)=>Math.max(max,String(row[i]??"").length),heading.length);
+   return '<col min="'+(i+1)+'" max="'+(i+1)+'" width="'+Math.max(14,Math.min(48,size+5))+'" customWidth="1"/>';
+  }).join("");
+  const body=data.map((row,i)=>{
+   const style=i===0?1:totalRow&&i===lastData?3:i%2===0?2:0;
+   const cells=Array.from({length:width},(_,j)=>{
+    const value=row[j],attr=' r="'+col(j)+(i+1)+'" s="'+style+'"';
+    if(value?.formula)return '<c'+attr+'><f>'+value.formula+'</f><v>'+value.value+'</v></c>';
+    if(typeof value==="number"&&Number.isFinite(value))return '<c'+attr+'><v>'+value+'</v></c>';
+    return '<c'+attr+' t="inlineStr"><is><t xml:space="preserve">'+xml(value)+'</t></is></c>';
+   }).join("");
+   return '<row r="'+(i+1)+'" ht="'+(i===0?24:19)+'" customHeight="1">'+cells+'</row>';
+  }).join("");
+  files["xl/worksheets/sheet"+(index+1)+".xml"]='<worksheet xmlns="'+ns+'"><sheetViews><sheetView workbookViewId="0" rightToLeft="1"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>'+cols+'</cols><sheetData>'+body+'</sheetData>'+(summary?'':'<autoFilter ref="A1:'+col(width-1)+lastData+'"/>')+'</worksheet>';
+ });
  const parts=[],central=[];let offset=0,centralSize=0;const header=n=>{const b=new Uint8Array(n),d=new DataView(b.buffer);return {b,u16:(i,v)=>d.setUint16(i,v,true),u32:(i,v)=>d.setUint32(i,v>>>0,true)};};
  function crc(b){let c=-1;for(const x of b){c^=x;for(let k=0;k<8;k++)c=(c>>>1)^((c&1)?0xedb88320:0);}return (c^-1)>>>0;}
  for(const [name,value] of Object.entries(files)){const n=enc.encode(name),b=enc.encode(value),c=crc(b),h=header(30);h.u32(0,0x04034b50);h.u16(4,20);h.u32(14,c);h.u32(18,b.length);h.u32(22,b.length);h.u16(26,n.length);parts.push(h.b,n,b);const z=header(46);z.u32(0,0x02014b50);z.u16(4,20);z.u16(6,20);z.u32(16,c);z.u32(20,b.length);z.u32(24,b.length);z.u16(28,n.length);z.u32(42,offset);central.push(z.b,n);centralSize+=46+n.length;offset+=30+n.length+b.length;}
@@ -42,10 +78,11 @@ async function saveXlsxFile(rows,name,target){
  const old=target.querySelector(".xlsx-download");if(old)old.remove();const url=URL.createObjectURL(blob),link=document.createElement("a");link.className="button secondary xlsx-download";link.href=url;link.download=name;link.textContent="دانلود فایل XLSX";target.prepend(link);link.click();setTimeout(()=>URL.revokeObjectURL(url),600000);
 }
 
-function showWorkspaceTab(tab){
+function showWorkspaceTab(tab,warehouseFilter){
  const u=currentUser(),nav=document.getElementById("workspace-tabs");if(!nav)return;nav.hidden=!u;const admin=!!u&&u.role==="admin";document.getElementById("admin-tab").hidden=!admin;if(tab==="admin"&&!admin)tab="entry";if(u&&!["admin","operator","manager","supervisor"].includes(u.role)&&tab==="entry")tab="reports";
  for(const b of nav.querySelectorAll("button")){b.classList.toggle("active",b.dataset.tab===tab);b.setAttribute("aria-pressed",String(b.dataset.tab===tab));b.onclick=()=>showWorkspaceTab(b.dataset.tab);}
- const technical=document.getElementById("technical-panels");const techMode=crewMode()==="technical"||u?.role==="technical";if(techMode&&tab!=="admin")tab="reports";for(const b of nav.querySelectorAll("button")){if(b.dataset.tab==="entry")b.hidden=techMode;b.classList.toggle("active",b.dataset.tab===tab);}technical.hidden=!u||!techMode||tab==="admin"||!["admin","technical"].includes(u.role);if(!technical.hidden)renderTechnical();const axial=document.getElementById("app-panels"),manual=document.getElementById("manual-panels");axial.hidden=!u||techMode||crewMode()!=="axial"||tab==="admin";manual.hidden=!u||techMode||crewMode()!=="manual"||tab==="admin";
+ const technical=document.getElementById("technical-panels");const techMode=crewMode()==="technical"||u?.role==="technical";if(techMode&&tab!=="admin"&&tab!=="warehouse")tab="reports";for(const b of nav.querySelectorAll("button")){if(b.dataset.tab==="entry")b.hidden=techMode||u?.role==="warehouse";b.classList.toggle("active",b.dataset.tab===tab);b.setAttribute("aria-pressed",String(b.dataset.tab===tab));}technical.hidden=!u||!techMode||tab!=="reports"||!["admin","technical"].includes(u.role);if(!technical.hidden)renderTechnical();const axial=document.getElementById("app-panels"),manual=document.getElementById("manual-panels");axial.hidden=!u||techMode||crewMode()!=="axial"||!["entry","reports"].includes(tab);manual.hidden=!u||techMode||crewMode()!=="manual"||!["entry","reports"].includes(tab);
+ const warehouse=document.getElementById("warehouse-panel");warehouse.hidden=!u||tab!=="warehouse";if(warehouse.hidden)warehouse.replaceChildren();else renderWarehouse(warehouseFilter);
  document.getElementById("report-form").closest("section").hidden=tab!=="entry";document.getElementById("reports").closest("section").hidden=tab!=="reports";
  const entry=manual.querySelector(".manual-entry-panel"),reports=manual.querySelector(".manual-reports-panel");if(entry)entry.hidden=tab!=="entry";if(reports)reports.hidden=tab!=="reports";
  const ap=document.getElementById("admin-panel");ap.hidden=!u||!admin||tab!=="admin";let notice=document.getElementById("demo-admin-notice");if(!notice){notice=document.createElement("p");notice.id="demo-admin-notice";notice.textContent="مدیریت واقعی حساب‌ها پس از اتصال به سرور فعال می‌شود.";ap.prepend(notice);}notice.hidden=!LOCAL_DEMO;document.getElementById("operator-form").hidden=LOCAL_DEMO;
