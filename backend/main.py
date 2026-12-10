@@ -485,6 +485,7 @@ def warehouse_movements(
     destination: str = Query(min_length=1, max_length=120),
     project_code: str = Query(default="", max_length=120),
     before_id: int | None = Query(default=None, gt=0),
+    kind: Literal["received", "consumed", "returned"] | None = None,
     _: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -494,6 +495,8 @@ def warehouse_movements(
     )
     if project_code:
         query = query.where(WarehouseMovement.project_code == project_code)
+    if kind:
+        query = query.where(WarehouseMovement.kind == kind)
     if before_id:
         query = query.where(WarehouseMovement.id < before_id)
     return db.scalars(query.order_by(WarehouseMovement.id.desc()).limit(200)).all()

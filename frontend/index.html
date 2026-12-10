@@ -6,14 +6,14 @@
   <meta name="theme-color" content="#174a3a">
   <title>سامانه مدیریت خط‌کشی معابر | V20</title>
   <link rel="stylesheet" href="styles.css">
-  <link rel="icon" href="hofmann-h33.jpg" type="image/jpeg">
+  <link rel="icon" href="roadmarking-logo-192.png" type="image/jpeg">
   <link rel="manifest" href="manifest.webmanifest">
 </head>
 <body>
-<header class="topbar"><div class="brand"><img class="road-logo" src="hofmann-h33.jpg" alt="Hofmann H33"><div><h1>سامانه مدیریت خط‌کشی معابر</h1><p>ثبت عملیات و مدیریت مصرف رنگ</p></div></div><span class="badge">ثبت آفلاین + همگام‌سازی امن</span></header>
+<header class="topbar"><div class="brand"><img class="road-logo" src="roadmarking-logo-192.png" alt="لوگوی سامانه خط‌کشی"><div><h1>سامانه مدیریت خط‌کشی معابر</h1><p>ثبت عملیات و مدیریت مصرف رنگ</p></div></div><span class="badge">ثبت آفلاین + همگام‌سازی امن</span></header>
 <main class="container">
 <section class="panel" id="login-panel">
-  <div class="login-art road-art"><img class="login-logo-h33" src="hofmann-h33.jpg" alt="Hofmann H33"></div><p class="eyebrow">مدیریت عملیات میدانی</p><h2>ورود به سامانه</h2>
+  <div class="login-art road-art"><img class="login-logo" src="roadmarking-logo-192.png" alt="لوگوی سامانه خط‌کشی"></div><p class="eyebrow">مدیریت عملیات میدانی</p><h2>ورود به سامانه</h2>
   <p class="hint">برای مشاهده گزارش‌های مرکزی و همگام‌سازی، با حساب کاربری خود وارد شوید. ورود اولیه نیازمند ارتباط با سرور است؛ پس از ورود، ثبت آفلاین در همان نشست ممکن است.</p>
   <form id="login-form" class="grid login-grid">
     <label class="crew-choice">نوع اکیپ<select id="crew-mode" required><option value="axial">اکیپ محوری</option><option value="manual">اکیپ دستی</option><option value="technical">دفتر فنی</option></select></label>
@@ -41,7 +41,8 @@
 <section class="panel">
   <div class="section-title"><h2><span class="step-tag">۱</span> ثبت گزارش روزانه</h2><span id="status" role="status"></span></div>
   <button type="button" class="button secondary" id="open-axial-warehouse">دریافتی و مانده انبار دستگاه</button>
-<form id="report-form">
+<div id="axial-warehouse-stock"></div>
+    <form id="report-form">
     <div class="grid four">
       <label class="date-label">تاریخ شمسی گزارش<div class="date-field"><input id="report-date" type="text" inputmode="numeric" placeholder="۱۴۰۵/۰۹/۱۳" required readonly><button id="calendar-toggle" class="calendar-toggle" type="button" aria-label="انتخاب تاریخ">▦</button></div><div id="jalali-calendar" class="jalali-calendar" hidden></div></label>
       <label>دستگاه خط‌کشی<select id="device-name" required><option value="">انتخاب دستگاه</option><option>هیوندا ۱</option><option>هیوندا ۲</option><option>هیوندا ۳</option><option>هیوندا ۴</option><option>هیوندا ۵</option><option>هافمن</option><option>ایرلس</option></select></label>

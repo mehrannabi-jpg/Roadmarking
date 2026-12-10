@@ -1,4 +1,4 @@
-:root { font-family: Tahoma, Arial, sans-serif; color: #1d2b26; background: #f3f6f4; }
+:root { font-family: Vazirmatn, "Noto Sans Arabic", Tahoma, system-ui, sans-serif; color: #1d2b26; background: #f3f6f4; }
 * { box-sizing: border-box; } body { margin: 0; }
 .topbar { background: #174a3a; color: white; padding: 22px max(20px, calc((100% - 1120px)/2)); display: flex; justify-content: space-between; align-items: center; gap: 16px; }
 h1 { margin: 0 0 6px; font-size: 22px; } .topbar p { margin: 0; color: #d3e6dc; }
@@ -103,7 +103,7 @@ input[readonly]{background:#edf2f7;color:#33465a}input[type=checkbox]{width:22px
 
 .manual-date-wrap{display:flex;flex-wrap:wrap;gap:6px}.manual-date-wrap input{flex:1;min-width:100px}.manual-calendar{width:100%;background:white;border:1px solid #ccd7e2;border-radius:8px;padding:8px}.manual-calendar .calendar-grid{display:grid;grid-template-columns:repeat(7,1fr);gap:3px}.manual-calendar button{padding:5px;min-width:0}.manual-calendar[hidden]{display:none}
 
-.road-logo{object-fit:contain;border-radius:12px}.login-art.road-art{display:flex;justify-content:center;align-items:center;background:transparent;height:auto;min-height:0;padding:8px}.login-logo-h33{display:block;width:128px;height:128px;object-fit:contain;border-radius:20px}
+.road-logo{object-fit:contain;border-radius:12px}.login-art.road-art{display:flex;justify-content:center;align-items:center;background:transparent;height:auto;min-height:0;padding:8px}.login-logo{display:block;width:128px;height:128px;object-fit:contain;border-radius:20px}
 
 .workspace-tabs {
   gap: .45rem;
@@ -132,3 +132,6 @@ input[readonly]{background:#edf2f7;color:#33465a}input[type=checkbox]{width:22px
 .operation-check input { width: auto; }
 .warehouse-table { overflow-x: auto; margin-block: .6rem 1rem; }
 #warehouse-panel form { margin-block: 1rem; }
+
+.material-hint { color: #35576b; font-size: .75rem; }
+@media (max-width: 520px) { .workspace-tabs { flex-wrap: wrap; } .workspace-tabs button { flex-basis: 44%; } }

@@ -85,6 +85,7 @@ function showWorkspaceTab(tab,warehouseFilter){
  const warehouse=document.getElementById("warehouse-panel");warehouse.hidden=!u||tab!=="warehouse";if(warehouse.hidden)warehouse.replaceChildren();else renderWarehouse(warehouseFilter);
  document.getElementById("report-form").closest("section").hidden=tab!=="entry";document.getElementById("reports").closest("section").hidden=tab!=="reports";
  const entry=manual.querySelector(".manual-entry-panel"),reports=manual.querySelector(".manual-reports-panel");if(entry)entry.hidden=tab!=="entry";if(reports)reports.hidden=tab!=="reports";
+ if(u&&tab==="entry"&&crewMode()==="axial")refreshAxialWarehouse();
  const ap=document.getElementById("admin-panel");ap.hidden=!u||!admin||tab!=="admin";let notice=document.getElementById("demo-admin-notice");if(!notice){notice=document.createElement("p");notice.id="demo-admin-notice";notice.textContent="مدیریت واقعی حساب‌ها پس از اتصال به سرور فعال می‌شود.";ap.prepend(notice);}notice.hidden=!LOCAL_DEMO;document.getElementById("operator-form").hidden=LOCAL_DEMO;
 }
 function previewManualReport(card,autoPrint=false){

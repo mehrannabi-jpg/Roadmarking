@@ -9,9 +9,15 @@
   "theme_color": "#174a3a",
   "icons": [
     {
-      "src": "hofmann-h33.jpg",
-      "sizes": "128x128",
-      "type": "image/jpeg",
+      "src": "roadmarking-logo-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "roadmarking-logo-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
       "purpose": "any"
     }
   ]

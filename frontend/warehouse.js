@@ -22,11 +22,11 @@ function warehouseKey(row){
  return JSON.stringify([row.crew_type,row.destination,row.project_code,row.material]);
 }
 
-async function warehouseData(params){
+async function warehouseData(params,kind){
  if(!LOCAL_DEMO){
   const [materials,movements,balances]=await Promise.all([
    warehouseRequest("materials"),
-   warehouseRequest("movements",params),
+   warehouseRequest("movements",kind?{...params,kind}:params),
    warehouseRequest("balances",params)
   ]);
   return {materials,movements,balances};
@@ -35,7 +35,7 @@ async function warehouseData(params){
  const matches=data.movements.filter(row=>row.crew_type===params.crew_type&&row.destination===params.destination&&(!params.project_code||row.project_code===params.project_code));
  const balances=new Map();
  for(const movement of matches)balances.set(warehouseKey(movement),movement);
- return {materials:data.materials,movements:matches.slice(-200).reverse(),balances:[...balances.values()]};
+ return {materials:data.materials,movements:matches.filter(row=>!kind||row.kind===kind).slice(-200).reverse(),balances:[...balances.values()]};
 }
 
 async function addWarehouseMaterial(payload){
@@ -209,7 +209,9 @@ function axialMaterialCategory(method){
 function configureAxialMaterials(row){
  const method=row.querySelector(".pay-method"),color=row.querySelector(".line-color");
  const material=row.querySelector(".line-material");
- const primer=row.querySelector(".line-primer"),lacquer=row.querySelector(".line-lacquer");
+ const primer=row.querySelector(".line-primer"),lacquer=row.querySelector(".line-lacquer"),glass=row.querySelector(".line-glass-beads");
+ const glassLabel=glass.closest("label");
+ const glassHint=mEl("small","material-hint");glassLabel.append(glassHint);
  let catalog=[];
  function refresh(){
   const category=axialMaterialCategory(method.value);
@@ -219,7 +221,8 @@ function configureAxialMaterials(row){
   const choices=[...new Set([suggested,...catalog.filter(item=>item.category===category).map(item=>item.name)])];
   material.replaceChildren(...choices.map(name=>new Option(name,name)));
   material.value=choices.includes(previous)?previous:suggested;
-  const needsPrimer=method.value==="اسکرید گرم"||method.value==="اسپری گرم";
+  const needsPrimer=category==="hot";
+  glassHint.textContent=method.value?"پیشنهاد برای بازتاب شبانه":"";
   const canLacquer=category==="dual";
   primer.closest("label").hidden=!needsPrimer;
   primer.disabled=!needsPrimer;
@@ -232,4 +235,39 @@ function configureAxialMaterials(row){
  color.addEventListener("change",()=>{material.value="";refresh();});
  refresh();
  materialCatalog().then(items=>{catalog=items;const primerChoice=primer.checked;refresh();primer.checked=primerChoice;});
+}
+
+function mountWarehouseStock(root,crewType,destination,region){
+ const details=mEl("details","stock-details"),content=mEl("div","warehouse-table");
+ details.append(mEl("summary",null,"دریافتی انباردار و مانده اکیپ در پروژه"),content);
+ root.replaceChildren(details);
+ let revision=0;
+ async function refresh(){
+  const request=++revision;
+  content.replaceChildren();
+  if(!details.open||!currentUser())return;
+  const code=projectCode({region:region.value});
+  if(!destination.value||code==="—"){
+   content.textContent="اکیپ یا دستگاه و منطقهٔ دارای کد پروژه را انتخاب کنید.";
+   return;
+  }
+  content.textContent="در حال دریافت گردش انبار…";
+  try{
+   const data=await warehouseData({crew_type:crewType,destination:destination.value,project_code:normalizeProject(code)},"received");
+   if(request!==revision)return;
+   const units=new Map(data.materials.map(item=>[item.name,item.unit]));
+   const balances=data.balances.map(row=>[row.material,units.get(row.material),Number(row.balance)]);
+   const receipts=data.movements.filter(row=>row.kind==="received").map(row=>[isoToJalali(row.created_at.slice(0,10)),row.material,units.get(row.material),Number(row.quantity)]);
+   content.replaceChildren(
+    mEl("h4",null,"آخرین تحویل‌های انباردار"),
+    receipts.length?manualTable(["تاریخ","قلم","واحد","مقدار تحویل"],receipts):mEl("p","hint","تحویلی در گردش‌های اخیر ثبت نشده است."),
+    mEl("h4",null,"مانده جاری"),
+    balances.length?manualTable(["قلم","واحد","مانده"],balances):mEl("p","hint","مانده‌ای ثبت نشده است.")
+   );
+  }catch(error){if(request===revision)content.textContent=error.message;}
+ }
+ details.ontoggle=refresh;
+ destination.addEventListener("change",refresh);
+ region.addEventListener("change",refresh);
+ return refresh;
 }
