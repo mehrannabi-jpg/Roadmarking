@@ -148,6 +148,79 @@ input[readonly]{background:#edf2f7;color:#33465a}input[type=checkbox]{width:22px
   display: block;
   font-size: .72rem;
 }
+
+#warehouse-panel {
+  background: #f7faf8;
+  border: 1px solid #dce8e2;
+  min-width: 0;
+}
+.warehouse-header {
+  background: #173a32;
+  color: #fff;
+  padding: clamp(14px, 3vw, 24px);
+  border-radius: 12px;
+}
+.warehouse-header h2, .warehouse-header h3 {
+  color: inherit;
+  margin: 0;
+}
+.warehouse-header h3 {
+  margin-block-start: .45rem;
+  font-size: .95rem;
+  color: #c3e4d7;
+}
+.warehouse-filters, .warehouse-item-controls {
+  display: grid;
+  grid-template-columns: repeat(auto-fit,minmax(min(150px,100%),1fr));
+  align-items: end;
+  gap: .75rem;
+  margin-block: 1rem;
+}
+.warehouse-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .45rem;
+  margin-block: .8rem;
+}
+.warehouse-nav button[aria-pressed="true"] {
+  background: #17534b;
+  color: #fff;
+}
+.warehouse-view {
+  border: 1px solid #dce8e2;
+  background: white;
+  padding: clamp(10px,2.4vw,20px);
+  border-radius: 12px;
+  min-width: 0;
+}
+.warehouse-catalog {
+  margin-block-start: 1rem;
+  border-block-start: 1px solid #dce8e2;
+  padding-block: .75rem;
+}
+.warehouse-item-editor > summary, .warehouse-catalog > summary {
+  cursor: pointer;
+  color: #17534b;
+  font-weight: 700;
+}
+.warehouse-item-editor > summary {
+  padding: .5rem;
+  border-radius: .5rem;
+  background: #edf5f1;
+}
+.warehouse-cards td[data-label="موجودی"] { font-weight: 800; color: #173a32; }
+.warehouse-cards td[data-status="pending"] { background: #fff4d8; color: #744700; }
+.warehouse-cards td[data-status="approved"], .warehouse-cards td[data-status="posted"] { background: #edf7f0; color: #19553b; }
+@media (max-width: 700px) {
+  .warehouse-nav button { flex: 1 1 44%; min-height: 44px; }
+  .warehouse-cards tr { border: 1px solid #dce8e2; border-radius: 10px; padding: 4px 8px; background: #fff; }
+  .warehouse-cards td[data-label="قلم"] { font-weight: 800; }
+  .warehouse-cards td:has(.warehouse-item-editor), .warehouse-cards td[data-label="تأیید"]:not([hidden]) { display: block; }
+  .warehouse-cards td:has(.warehouse-item-editor)::before, .warehouse-cards td[data-label="تأیید"]::before { display: none; }
+  .warehouse-cards td[data-label="تأیید"] button { width: 100%; }
+  .warehouse-item-controls { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .warehouse-item-controls button { grid-column: 1 / -1; }
+}
 </style>
   <link rel="icon"  type="image/jpeg">
 </head>
@@ -719,14 +792,14 @@ async function warehouseData(params,kind){
   const [materials,movements,balances]=await Promise.all([
    warehouseRequest("materials"),
    warehouseRequest("movements",kind?{...params,kind}:params),
-   warehouseOnly?[]:warehouseRequest("balances",params)
+   warehouseRequest("balances",params)
   ]);
   return {materials,movements,balances};
  }
  const data=readDemoWarehouse();
  const matches=data.movements.filter(row=>row.crew_type===params.crew_type&&row.destination===params.destination);
  const visible=warehouseOnly?matches.filter(row=>row.kind==="received"&&row.actor_id===currentUser().id):matches;
- return {materials:data.materials,movements:visible.filter(row=>(!kind||row.kind===kind)&&(!params.region||row.region===params.region)).slice(-200).reverse(),balances:warehouseOnly?[]:demoBalances(matches)};
+ return {materials:data.materials,movements:visible.filter(row=>(!kind||row.kind===kind)&&(!params.region||row.region===params.region)).slice(-200).reverse(),balances:demoBalances(matches)};
 }
 
 async function addWarehouseMaterial(payload){
@@ -758,7 +831,6 @@ function renderWarehouse(initial={}){
  panel.replaceChildren();
  const warehouseOnly=user.role==="warehouse";
  const canDeliver=["admin","warehouse"].includes(user.role);
- const canConsume=["admin","manager","supervisor","operator"].includes(user.role);
  const type=mEl("select");
  type.add(new Option("اکیپ دستی","manual"));
  type.add(new Option("ماشین محوری","axial"));
@@ -768,11 +840,28 @@ function renderWarehouse(initial={}){
  const material=mSelect([],"انتخاب قلم");
  const message=mEl("p","manual-alert");
  message.setAttribute("role","status");
- const stockEntry=mEl("div"),balances=mEl("div","warehouse-table"),history=mEl("div","warehouse-table");
+ const stockEntry=mEl("div","warehouse-view"),receipts=mEl("div","warehouse-view"),history=mEl("div","warehouse-view"),delivery=mEl("div","warehouse-view");
+ const title=mEl("h3",null,"موجودی اقلام");
+ const nav=mEl("nav","warehouse-nav");
+ nav.setAttribute("aria-label","بخش‌های انبار");
+ const tabs=[];
+ function selectView(active){
+  for(const [button,view] of tabs){
+   view.hidden=view!==active;
+   button.setAttribute("aria-pressed",String(view===active));
+  }
+ }
+ function addView(label,view){
+  const button=mButton(label,()=>selectView(view));
+  tabs.push([button,view]);
+  nav.append(button);
+ }
  const exportButton=mButton("اکسل انبار",exportWarehouse);
- const filters=mEl("div","manual-grid");
- filters.append(mLabel("نوع اکیپ",type),mLabel("اکیپ یا دستگاه",destination),mLabel("گروه اقلام",group),mButton("نمایش / به‌روزرسانی",load));
- panel.append(mEl("h2",null,warehouseOnly?"ثبت رسید تحویل به اکیپ":"دریافتی و گردش اقلام اکیپ"),filters,message);
+ const filters=mEl("div","warehouse-filters");
+ filters.append(mLabel("نوع اکیپ",type),mLabel("اکیپ یا دستگاه",destination),mLabel("گروه اقلام",group),mButton("به‌روزرسانی موجودی",load));
+ const header=mEl("header","warehouse-header");
+ header.append(mEl("h2",null,"انبار اکیپ‌ها"),title);
+ panel.append(header,filters,nav,message);
  const balanceHeaders=["قلم","واحد","مانده"];
  const movementHeaders=["تاریخ","منطقه","کد پروژه","قلم","واحد","نوع گردش","مقدار","مانده شمارش‌شده","مانده","وضعیت","شرح مغایرت","نظر دفتر فنی"];
  let current,loadNumber=0,loadedMaterials=[];
@@ -781,7 +870,7 @@ function renderWarehouse(initial={}){
  const unitOf=name=>loadedMaterials.find(item=>item.name===name)?.unit||"";
  function fillDestinations(){
   const names=type.value==="manual"?[...new Set([...manualCrews,...(payRead().extraCrews||[])])]:Array.from(document.getElementById("device-name").options,o=>o.value).filter(Boolean);
-  destination.replaceChildren(...names.map(name=>new Option(name,name)));
+  destination.replaceChildren(new Option("انتخاب اکیپ یا ماشین",""),...names.map(name=>new Option(name,name)));
  }
  function applyData(data){
   const selected=material.value;
@@ -790,13 +879,12 @@ function renderWarehouse(initial={}){
   material.replaceChildren(new Option("انتخاب قلم",""),...loadedMaterials.filter(item=>!group.value||warehouseGroup(item)===group.value).map(item=>new Option(item.name+" ("+item.unit+")",item.name)));
   material.value=Array.from(material.options).some(option=>option.value===selected)?selected:"";
   const filtered=filterWarehouseGroup(data,group.value);
-  balances.replaceChildren(manualTable(balanceHeaders,balanceRows(filtered.balances)));
-  if(canConsume)stockEntry.replaceChildren(renderStockEntries(filtered,scope(),load));
-  if(warehouseOnly){
-   history.replaceChildren(renderReceiptTable(filtered.movements,filtered.materials,load));
-  }else{
-   history.replaceChildren(renderReceiptTable(filtered.movements.filter(row=>row.kind==="received"),filtered.materials,load),
-    manualTable(movementHeaders,movementRows(filtered.movements)));
+  stockEntry.replaceChildren(renderStockEntries(filtered,scope(),load));
+  receipts.replaceChildren(renderReceiptTable(filtered.movements.filter(row=>row.kind==="received"),filtered.materials,load));
+  if(!warehouseOnly){
+   const log=mEl("div","warehouse-table");
+   log.append(manualTable(movementHeaders,movementRows(filtered.movements)));
+   history.replaceChildren(exportButton,log);
   }
  }
  const balanceRows=items=>items.map(r=>[r.material,unitOf(r.material),Number(r.balance)]);
@@ -806,17 +894,20 @@ function renderWarehouse(initial={}){
   const params=parameters();
   exportButton.disabled=true;
   current=null;
-  balances.replaceChildren();
+  title.textContent=params.destination||"انتخاب اکیپ یا ماشین";
+  material.disabled=true;
   stockEntry.replaceChildren();
+  receipts.replaceChildren();
   history.replaceChildren();
-  if(!params.destination)return;
+  if(!params.destination){message.textContent="برای دیدن موجودی، اکیپ یا ماشین را انتخاب کنید.";return;}
   message.textContent="در حال دریافت اطلاعات…";
   try{
    const data=await warehouseData(params);
    if(request!==loadNumber)return;
    applyData(data);
+   material.disabled=false;
    exportButton.disabled=false;
-   message.textContent=data.movements.length?"":"گردشی برای این انتخاب ثبت نشده است.";
+   message.textContent="";
   }catch(error){if(request===loadNumber)message.textContent=error.message;}
  }
  async function exportWarehouse(){
@@ -838,7 +929,7 @@ function renderWarehouse(initial={}){
  }
 
  if(canDeliver){
-  const catalog=mEl("form","manual-grid"),name=mEl("input"),unit=mEl("input");
+  const catalog=mEl("form","warehouse-filters"),name=mEl("input"),unit=mEl("input");
   name.required=unit.required=true;
   name.maxLength=120;
   unit.maxLength=32;
@@ -854,10 +945,12 @@ function renderWarehouse(initial={}){
    add.disabled=true;
    try{await addWarehouseMaterial(payload);catalog.reset();await load();}catch(error){message.textContent=error.message;}finally{add.disabled=false;}
   };
-  panel.append(catalog);
+  const catalogPanel=mEl("details","warehouse-catalog");
+  catalogPanel.append(mEl("summary",null,"تعریف قلم جدید"),catalog);
+  delivery.append(catalogPanel);
  }
  if(canDeliver){
-  const form=mEl("form","manual-grid"),quantity=mInput(0,0.000001,0.000001);
+  const form=mEl("form","warehouse-filters"),quantity=mInput(0,0.000001,0.000001);
   quantity.required=true;
   quantity.max="999999999.999999";
   const submit=mEl("button","button primary","ثبت رسید تحویل");
@@ -866,17 +959,30 @@ function renderWarehouse(initial={}){
   form.onsubmit=async event=>{
    event.preventDefault();
    const data={...scope(),kind:"received",material:material.value,quantity:quantity.value};
-   if(!data.destination||!data.material)return;
+   if(!data.destination||!data.material||material.disabled)return;
    submit.disabled=true;
-   try{await post(data);quantity.value="";await load();}catch(error){message.textContent=error.message;}finally{submit.disabled=false;}
+   try{
+    await post(data);
+    quantity.value="";
+    if(data.crew_type===type.value&&data.destination===destination.value){
+     await load();
+     selectView(receipts);
+     message.textContent="رسید ثبت شد و در انتظار تأیید اکیپ است.";
+    }
+   }catch(error){message.textContent=error.message;}finally{submit.disabled=false;}
   };
-  panel.append(form);
+  delivery.prepend(mEl("h3",null,"تحویل به مقصد انتخاب‌شده"),form);
  }
- if(canConsume)panel.append(stockEntry);
- if(warehouseOnly)panel.append(mEl("h3",null,"رسیدهای ثبت‌شدهٔ شما"),history);
- else panel.append(mEl("h3",null,"مانده فعلی"),balances,mEl("h3",null,"آخرین ۲۰۰ گردش اکیپ"),history,exportButton);
- type.onchange=()=>{fillDestinations();load();};
- destination.onchange=load;
+ addView("موجودی",stockEntry);
+ addView(warehouseOnly?"رسیدهای من":"دریافتی",receipts);
+ if(!warehouseOnly)addView("گردش انبار",history);
+ if(canDeliver)addView("ثبت تحویل",delivery);
+ panel.append(stockEntry,receipts);
+ if(!warehouseOnly)panel.append(history);
+ if(canDeliver)panel.append(delivery);
+ selectView(stockEntry);
+ type.onchange=()=>{fillDestinations();selectView(stockEntry);load();};
+ destination.onchange=()=>{selectView(stockEntry);load();};
  group.onchange=()=>{if(current)applyData(current);};
  fillDestinations();
  if(initial.destination&&Array.from(destination.options).some(option=>option.value===initial.destination))destination.value=initial.destination;
@@ -963,15 +1069,17 @@ function renderStockEntries(data,scope,reload){
   return root;
  }
  const canWrite=["admin","operator","manager","supervisor"].includes(currentUser()?.role);
- const table=manualTable(["قلم","گروه","واحد","موجودی جاری",...(canWrite?["ثبت مصرف، برگشتی یا مانده"]:[])],[]);
+ const columns=["قلم","گروه","واحد","موجودی",...(canWrite?["ثبت گردش"]:[])];
+ const table=manualTable(columns,[]);
+ table.classList.add("warehouse-cards");
  const units=new Map(data.materials.map(item=>[item.name,item]));
  for(const row of data.balances){
   const item=units.get(row.material);
   const available=Number(row.balance);
   const tr=mEl("tr");
-  for(const value of [row.material,warehouseGroups[warehouseGroup(item)],item?.unit||"—",fa(available)])tr.append(mEl("td",null,value));
+  [row.material,warehouseGroups[warehouseGroup(item)],item?.unit||"—",fa(available)].forEach((value,i)=>tr.append(warehouseCell(columns[i],value)));
   if(canWrite){
-   const cell=mEl("td"),controls=mEl("div","manual-grid");
+   const cell=warehouseCell(columns[4]),controls=mEl("div","warehouse-item-controls"),editor=mEl("details","warehouse-item-editor");
    const action=mEl("select");
    for(const [key,label] of [["consumed","مصرف"],["returned","برگشتی"],["count","مانده شمارش‌شده"]])action.add(new Option(label,key));
    const amount=mInput(0,0,0.000001);amount.max=String(available);amount.required=true;
@@ -990,12 +1098,14 @@ function renderStockEntries(data,scope,reload){
     }catch(error){alert.textContent=error.message;save.disabled=false;}
    });
    controls.append(mLabel("نوع ثبت",action),mLabel("مقدار",amount),save);
-   cell.append(controls,alert);
+   editor.append(mEl("summary",null,"مصرف، برگشت یا شمارش"),controls,alert);
+   cell.append(editor);
    tr.append(cell);
   }
   table.tBodies[0].append(tr);
  }
- root.append(table,mEl("p","hint","مقدار برگشتی پس از تأیید گزارش توسط دفتر فنی از موجودی کم می‌شود."));
+ root.append(table);
+ if(canWrite)root.append(mEl("p","hint","مقدار برگشتی پس از تأیید گزارش توسط دفتر فنی از موجودی کم می‌شود."));
  return root;
 }
 
@@ -1156,13 +1266,17 @@ function renderReceiptTable(rows,materials,reload){
  const root=mEl("section","warehouse-table");
  root.append(mEl("h4",null,"دریافتی انبار"));
  const canConfirm=["admin","operator","manager","supervisor"].includes(currentUser()?.role);
- const table=manualTable(["تاریخ","قلم","گروه","مقدار","واحد","وضعیت",...(canConfirm?["تأیید"]:[])],[]);
+ const columns=["تاریخ","قلم","گروه","مقدار","واحد","وضعیت",...(canConfirm?["تأیید"]:[])];
+ const table=manualTable(columns,[]);
+ table.classList.add("warehouse-cards");
  const lookup=new Map(materials.map(item=>[item.name,item]));
  for(const row of rows){
   const item=lookup.get(row.material),tr=mEl("tr");
-  for(const value of [isoToJalali(row.created_at.slice(0,10)),row.material,warehouseGroups[warehouseGroup(item)],fa(row.quantity),item?.unit||"—",row.status==="posted"?"تأییدشدهٔ قبلی":receiptStatus[row.status]])tr.append(mEl("td",null,value));
+  [isoToJalali(row.created_at.slice(0,10)),row.material,warehouseGroups[warehouseGroup(item)],fa(row.quantity),item?.unit||"—",row.status==="posted"?"تأییدشدهٔ قبلی":receiptStatus[row.status]].forEach((value,i)=>tr.append(warehouseCell(columns[i],value)));
+  tr.lastElementChild.dataset.status=row.status;
   if(canConfirm){
-   const td=mEl("td");
+   const td=warehouseCell(columns[6]);
+   td.hidden=row.status!=="pending";
    if(row.status==="pending"){
     const error=mEl("p","manual-alert");
     const button=mButton("تأیید دریافتی",async()=>{
@@ -1178,6 +1292,13 @@ function renderReceiptTable(rows,materials,reload){
  }
  root.append(rows.length?table:mEl("p","hint","دریافتی ثبت نشده است."));
  return root;
+}
+
+
+function warehouseCell(label,value){
+ const cell=mEl("td",null,value);
+ cell.dataset.label=label;
+ return cell;
 }
 </script>
 <script>

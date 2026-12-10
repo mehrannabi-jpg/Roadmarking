@@ -140,3 +140,76 @@ input[readonly]{background:#edf2f7;color:#33465a}input[type=checkbox]{width:22px
   display: block;
   font-size: .72rem;
 }
+
+#warehouse-panel {
+  background: #f7faf8;
+  border: 1px solid #dce8e2;
+  min-width: 0;
+}
+.warehouse-header {
+  background: #173a32;
+  color: #fff;
+  padding: clamp(14px, 3vw, 24px);
+  border-radius: 12px;
+}
+.warehouse-header h2, .warehouse-header h3 {
+  color: inherit;
+  margin: 0;
+}
+.warehouse-header h3 {
+  margin-block-start: .45rem;
+  font-size: .95rem;
+  color: #c3e4d7;
+}
+.warehouse-filters, .warehouse-item-controls {
+  display: grid;
+  grid-template-columns: repeat(auto-fit,minmax(min(150px,100%),1fr));
+  align-items: end;
+  gap: .75rem;
+  margin-block: 1rem;
+}
+.warehouse-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .45rem;
+  margin-block: .8rem;
+}
+.warehouse-nav button[aria-pressed="true"] {
+  background: #17534b;
+  color: #fff;
+}
+.warehouse-view {
+  border: 1px solid #dce8e2;
+  background: white;
+  padding: clamp(10px,2.4vw,20px);
+  border-radius: 12px;
+  min-width: 0;
+}
+.warehouse-catalog {
+  margin-block-start: 1rem;
+  border-block-start: 1px solid #dce8e2;
+  padding-block: .75rem;
+}
+.warehouse-item-editor > summary, .warehouse-catalog > summary {
+  cursor: pointer;
+  color: #17534b;
+  font-weight: 700;
+}
+.warehouse-item-editor > summary {
+  padding: .5rem;
+  border-radius: .5rem;
+  background: #edf5f1;
+}
+.warehouse-cards td[data-label="موجودی"] { font-weight: 800; color: #173a32; }
+.warehouse-cards td[data-status="pending"] { background: #fff4d8; color: #744700; }
+.warehouse-cards td[data-status="approved"], .warehouse-cards td[data-status="posted"] { background: #edf7f0; color: #19553b; }
+@media (max-width: 700px) {
+  .warehouse-nav button { flex: 1 1 44%; min-height: 44px; }
+  .warehouse-cards tr { border: 1px solid #dce8e2; border-radius: 10px; padding: 4px 8px; background: #fff; }
+  .warehouse-cards td[data-label="قلم"] { font-weight: 800; }
+  .warehouse-cards td:has(.warehouse-item-editor), .warehouse-cards td[data-label="تأیید"]:not([hidden]) { display: block; }
+  .warehouse-cards td:has(.warehouse-item-editor)::before, .warehouse-cards td[data-label="تأیید"]::before { display: none; }
+  .warehouse-cards td[data-label="تأیید"] button { width: 100%; }
+  .warehouse-item-controls { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .warehouse-item-controls button { grid-column: 1 / -1; }
+}

@@ -615,11 +615,9 @@ def warehouse_balances(
     crew_type: Literal["manual", "axial"],
     destination: str = Query(min_length=1, max_length=120),
     project_code: str = Query(default="", max_length=120),
-    user: User = Depends(get_current_user),
+    _: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    if user.role == "warehouse":
-        raise HTTPException(403, "نمایش مانده برای حساب انباردار مجاز نیست")
     query = select(WarehouseBalance).where(
         WarehouseBalance.crew_type == crew_type,
         WarehouseBalance.destination == destination,
