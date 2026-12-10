@@ -118,6 +118,14 @@ class WarehouseMovement(Base):
     material: Mapped[str] = mapped_column(ForeignKey("warehouse_materials.name"))
     quantity: Mapped[Decimal] = mapped_column(Numeric(18, 6))
     balance: Mapped[Decimal] = mapped_column(Numeric(18, 6))
+    status: Mapped[str] = mapped_column(String(20), default="posted")
+    delivered_quantity: Mapped[Decimal | None] = mapped_column(Numeric(18, 6), nullable=True)
+    delivered_material: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    crew_quantity: Mapped[Decimal | None] = mapped_column(Numeric(18, 6), nullable=True)
+    discrepancy_note: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    review_note: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    crew_actor_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    reviewer_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 
@@ -132,6 +140,19 @@ class WarehouseBalance(Base):
 
 Base.metadata.create_all(bind=engine)
 with engine.begin() as connection:
+    movement_columns = {column["name"] for column in inspect(connection).get_columns("warehouse_movements")}
+    for name, definition in {
+        "status": "VARCHAR(20) NOT NULL DEFAULT 'posted'",
+        "delivered_quantity": "NUMERIC(18, 6)",
+        "delivered_material": "VARCHAR(120)",
+        "crew_quantity": "NUMERIC(18, 6)",
+        "discrepancy_note": "VARCHAR(500)",
+        "review_note": "VARCHAR(500)",
+        "crew_actor_id": "INTEGER",
+        "reviewer_id": "INTEGER",
+    }.items():
+        if name not in movement_columns:
+            connection.execute(text(f"ALTER TABLE warehouse_movements ADD COLUMN {name} {definition}"))
     columns = {column["name"] for column in inspect(engine).get_columns("reports")}
     if "project_code" not in columns:
         connection.execute(text("ALTER TABLE reports ADD COLUMN project_code VARCHAR(120)"))
@@ -454,6 +475,14 @@ class MovementInput(BaseModel):
 
 
 class MovementOutput(MovementInput):
+    quantity: Decimal
+    status: str
+    delivered_quantity: Decimal | None
+    delivered_material: str | None
+    crew_quantity: Decimal | None
+    discrepancy_note: str | None
+    review_note: str | None
+
     id: int
     model_config = ConfigDict(from_attributes=True)
     balance: Decimal
@@ -467,8 +496,8 @@ def warehouse_materials(_: User = Depends(get_current_user), db: Session = Depen
 
 @app.post("/api/warehouse/materials", response_model=MaterialInput, status_code=201)
 def add_warehouse_material(payload: MaterialInput, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    if user.role not in ("admin", "warehouse"):
-        raise HTTPException(403, "فقط انباردار یا مدیر می‌تواند قلم تعریف کند")
+    if user.role != "admin":
+        raise HTTPException(403, "تعریف قلم فقط در اختیار مدیر است")
     item = WarehouseMaterial(**payload.model_dump())
     db.add(item)
     try:
@@ -486,7 +515,7 @@ def warehouse_movements(
     project_code: str = Query(default="", max_length=120),
     before_id: int | None = Query(default=None, gt=0),
     kind: Literal["received", "consumed", "returned"] | None = None,
-    _: User = Depends(get_current_user),
+    user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     query = select(WarehouseMovement).where(
@@ -495,7 +524,9 @@ def warehouse_movements(
     )
     if project_code:
         query = query.where(WarehouseMovement.project_code == project_code)
-    if kind:
+    if user.role == "warehouse":
+        query = query.where(WarehouseMovement.kind == "received", WarehouseMovement.actor_id == user.id)
+    elif kind:
         query = query.where(WarehouseMovement.kind == kind)
     if before_id:
         query = query.where(WarehouseMovement.id < before_id)
@@ -507,9 +538,11 @@ def warehouse_balances(
     crew_type: Literal["manual", "axial"],
     destination: str = Query(min_length=1, max_length=120),
     project_code: str = Query(default="", max_length=120),
-    _: User = Depends(get_current_user),
+    user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    if user.role == "warehouse":
+        raise HTTPException(403, "نمایش مانده برای حساب انباردار مجاز نیست")
     query = select(WarehouseBalance).where(
         WarehouseBalance.crew_type == crew_type,
         WarehouseBalance.destination == destination,
@@ -520,6 +553,14 @@ def warehouse_balances(
     return [{"project_code": r.project_code, "material": r.material, "balance": str(r.quantity)} for r in rows]
 
 
+def matches_warehouse_input(existing: WarehouseMovement, data: dict) -> bool:
+    original = {
+        "quantity": existing.delivered_quantity if existing.delivered_quantity is not None else existing.quantity,
+        "material": existing.delivered_material or existing.material,
+    }
+    return all((original[key] if key in original else getattr(existing, key)) == value for key, value in data.items())
+
+
 @app.post("/api/warehouse/movements", response_model=MovementOutput, status_code=201)
 def add_warehouse_movement(payload: MovementInput, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     roles = ("admin", "warehouse") if payload.kind == "received" else ("admin", "manager", "supervisor", "operator")
@@ -528,7 +569,7 @@ def add_warehouse_movement(payload: MovementInput, user: User = Depends(get_curr
     data = payload.model_dump()
     existing = db.scalar(select(WarehouseMovement).where(WarehouseMovement.request_id == payload.request_id))
     if existing is not None:
-        if existing.actor_id == user.id and all(getattr(existing, key) == value for key, value in data.items()):
+        if existing.actor_id == user.id and matches_warehouse_input(existing, data):
             return existing
         raise HTTPException(409, "شناسه ثبت تکراری است")
     if db.get(WarehouseMaterial, payload.material) is None:
@@ -540,12 +581,22 @@ def add_warehouse_movement(payload: MovementInput, user: User = Depends(get_curr
     except IntegrityError:
         db.rollback()
         existing = db.scalar(select(WarehouseMovement).where(WarehouseMovement.request_id == payload.request_id))
-        if existing and existing.actor_id == user.id and all(getattr(existing, key) == value for key, value in data.items()):
+        if existing and existing.actor_id == user.id and matches_warehouse_input(existing, data):
             return existing
         raise HTTPException(409, "شناسه ثبت تکراری است") from None
 
-    key = {name: data[name] for name in ("crew_type", "destination", "project_code", "material")}
-    delta = payload.quantity if payload.kind == "received" else -payload.quantity
+    if payload.kind == "received":
+        movement.status = "pending"
+        movement.delivered_quantity = payload.quantity
+        movement.delivered_material = payload.material
+    else:
+        movement.balance = update_warehouse_balance(db, movement, -payload.quantity)
+    db.commit()
+    return movement
+
+
+def update_warehouse_balance(db: Session, movement: WarehouseMovement, delta: Decimal) -> Decimal:
+    key = {name: getattr(movement, name) for name in ("crew_type", "destination", "project_code", "material")}
     insert = sqlite_insert if db.bind.dialect.name == "sqlite" else postgres_insert
     db.execute(insert(WarehouseBalance).values(**key, quantity=0).on_conflict_do_nothing(index_elements=list(key)))
     balance = db.scalar(
@@ -557,13 +608,72 @@ def add_warehouse_movement(payload: MovementInput, user: User = Depends(get_curr
     if balance is None:
         db.rollback()
         raise HTTPException(409, "موجودی این قلم برای اکیپ و پروژه کافی نیست")
-    movement.balance = balance
+    return balance
+
+
+@app.get("/api/warehouse/receipts/disputes", response_model=list[MovementOutput])
+def list_receipt_disputes(
+    project_code: str = Query(default="", max_length=120),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if user.role not in ("admin", "technical"):
+        raise HTTPException(403, "فهرست مغایرت‌ها در اختیار دفتر فنی است")
+    query = select(WarehouseMovement).where(WarehouseMovement.kind == "received", WarehouseMovement.status == "disputed")
+    if project_code:
+        query = query.where(WarehouseMovement.project_code == project_code)
+    return db.scalars(query.order_by(WarehouseMovement.id.desc()).limit(200)).all()
+
+
+class ReceiptDecision(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    action: Literal["accept", "dispute", "finalize"]
+    quantity: Decimal | None = Field(default=None, ge=0, max_digits=15, decimal_places=6)
+    material: str | None = Field(default=None, min_length=1, max_length=120)
+    note: str | None = Field(default=None, max_length=500)
+
+
+@app.post("/api/warehouse/receipts/{receipt_id}/decision", response_model=MovementOutput)
+def decide_receipt(receipt_id: int, decision: ReceiptDecision, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    office = decision.action == "finalize"
+    allowed = ("admin", "technical") if office else ("admin", "operator", "manager", "supervisor")
+    if user.role not in allowed:
+        raise HTTPException(403, "دسترسی بررسی این رسید را ندارید")
+    receipt = db.get(WarehouseMovement, receipt_id)
+    if receipt is None or receipt.kind != "received":
+        raise HTTPException(404, "رسید پیدا نشد")
+    expected = "disputed" if office else "pending"
+    if receipt.status != expected:
+        raise HTTPException(409, "این رسید قبلاً بررسی شده است")
+    if decision.action == "dispute":
+        if not decision.note or decision.quantity is None:
+            raise HTTPException(422, "مقدار واقعی و شرح مغایرت را وارد کنید")
+        changes = dict(status="disputed", crew_quantity=decision.quantity, discrepancy_note=decision.note, crew_actor_id=user.id)
+    elif office:
+        if decision.quantity is None or not decision.note:
+            raise HTTPException(422, "مقدار نهایی و شرح اصلاح دفتر فنی را وارد کنید")
+        material = decision.material or receipt.material
+        if db.get(WarehouseMaterial, material) is None:
+            raise HTTPException(422, "قلم نهایی در انبار تعریف نشده است")
+        changes = dict(status="approved", material=material, quantity=decision.quantity, review_note=decision.note, reviewer_id=user.id)
+    else:
+        changes = dict(status="approved", crew_quantity=receipt.quantity, crew_actor_id=user.id)
+    claimed = db.scalar(update(WarehouseMovement).where(
+        WarehouseMovement.id == receipt_id, WarehouseMovement.status == expected
+    ).values(**changes).returning(WarehouseMovement.id))
+    if claimed is None:
+        raise HTTPException(409, "این رسید قبلاً بررسی شده است")
+    db.refresh(receipt)
+    if receipt.status == "approved":
+        receipt.balance = update_warehouse_balance(db, receipt, receipt.quantity)
     db.commit()
-    return movement
+    return receipt
 
 
 @app.get("/api/inventory/current")
-def current_inventory(device_name: str = Query(default=""), _: User = Depends(get_current_user), db: Session = Depends(get_db)) -> dict:
+def current_inventory(device_name: str = Query(default=""), user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> dict:
+    if user.role == "warehouse":
+        raise HTTPException(403, "حساب انباردار به موجودی گزارش‌های عملیات دسترسی ندارد")
     statement = select(Report).order_by(Report.created_at.desc(), Report.id.desc())
     if device_name.strip():
         statement = statement.where(Report.device_name == device_name.strip())
@@ -642,6 +752,8 @@ def create_report(payload: ReportInput, user: User = Depends(get_current_user), 
 
 @app.get("/api/reports", response_model=list[ReportOutput])
 def list_reports(limit: int = Query(default=100, ge=1, le=500), offset: int = Query(default=0, ge=0), user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> list[Report]:
+    if user.role == "warehouse":
+        raise HTTPException(403, "حساب انباردار به گزارش‌های عملیات دسترسی ندارد")
     statement = select(Report).order_by(Report.report_date.desc(), Report.id.desc())
     if user.role not in ("admin", "manager", "viewer", "warehouse", "technical"):
         statement = statement.where(Report.owner_user_id == user.id)
@@ -649,6 +761,8 @@ def list_reports(limit: int = Query(default=100, ge=1, le=500), offset: int = Qu
 
 @app.get("/api/reports/{report_id}", response_model=ReportOutput)
 def get_report(report_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> Report:
+    if user.role == "warehouse":
+        raise HTTPException(403, "حساب انباردار به گزارش‌های عملیات دسترسی ندارد")
     report = db.get(Report, report_id)
     if report is None or (user.role not in ("admin", "manager", "viewer", "warehouse", "technical") and report.owner_user_id != user.id):
         raise HTTPException(status_code=404, detail="گزارش پیدا نشد")

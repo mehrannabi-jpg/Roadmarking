@@ -54,17 +54,20 @@ function updateAuthView() {
   const supervisorInput = document.getElementById("supervisor");
   supervisorInput.readOnly = false;
   supervisorInput.placeholder = "";
-  if(LOCAL_DEMO) document.getElementById("login-panel").querySelector(".hint").textContent="نسخه آزمایشی بدون سرور؛ ورود admin / admin. اطلاعات آزمایشی جداگانه ذخیره می‌شوند. مدیریت واقعی کاربران پس از اتصال سرور فعال است.";
-  showWorkspaceTab(user?.role==="warehouse"?"warehouse":"entry"); updateSyncStatus(); if(!LOCAL_DEMO && user?.role==="admin") loadUsers(); else document.getElementById("user-list").replaceChildren();
+  if(LOCAL_DEMO) document.getElementById("login-panel").querySelector(".hint").textContent="نسخه آزمایشی بدون سرور. حساب‌ها: admin، warehouse، crew و technical. رمز هر حساب همان نام کاربری است. اطلاعات آزمایشی جداگانه ذخیره می‌شوند. مدیریت واقعی کاربران پس از اتصال سرور فعال است.";
+  showWorkspaceTab(user?.role==="warehouse"||crewMode()==="warehouse"?"warehouse":"entry"); updateSyncStatus(); if(!LOCAL_DEMO && user?.role==="admin") loadUsers(); else document.getElementById("user-list").replaceChildren();
 }
 async function login(event) {
   event.preventDefault();
   sessionStorage.setItem("roadmarking.crew.mode",document.getElementById("crew-mode").value);
   if (LOCAL_DEMO) {
     const message=document.getElementById("login-message");
-    if(document.getElementById("login-username").value.trim()!=="admin" || document.getElementById("login-password").value!=="admin"){message.textContent="نام کاربری یا رمز عبور آزمایشی اشتباه است.";return;}
+    const username=document.getElementById("login-username").value.trim();
+    const accounts={admin:{id:-1,role:"admin"},warehouse:{id:-2,role:"warehouse"},crew:{id:-3,role:"operator"},technical:{id:-4,role:"technical"}};
+    const account=accounts[username];
+    if(!account||document.getElementById("login-password").value!==username){message.textContent="نام کاربری یا رمز عبور آزمایشی اشتباه است.";return;}
     sessionStorage.setItem(TOKEN_KEY,"local-demo-only");
-    sessionStorage.setItem(USER_KEY,JSON.stringify({id:-1,username:"admin",display_name:"مدیر آزمایشی (بدون سرور)",role:"admin"}));
+    sessionStorage.setItem(USER_KEY,JSON.stringify({...account,username,display_name:roleNames[account.role]+" آزمایشی"}));
     document.getElementById("login-form").reset();message.textContent="";updateAuthView();await loadReports();return;
   }
   if (!API_BASE) { document.getElementById("login-message").textContent = "نشانی سرور هنوز تنظیم نشده است."; return; }
@@ -268,7 +271,7 @@ async function exportReportsExcel(selected){
  try{await saveXlsxFile([{name:"عملیات",rows:lines.map(row=>[...row.slice(0,12),...row.slice(24)]),totals:[18,21]},{name:"موجودی گزارش",rows:[[...headers.slice(0,5),...headers.slice(12,24)],...inventory],totals:[6,7,10,11,14,15]}],"roadmarking-"+jalaliToday().replaceAll("/","-")+".xlsx",document.getElementById("reports"));}catch(e){alert(e.message);}
 }
 async function loadReports(){
- const local=readReports();let remote=[];if(!currentUser())return;
+ const local=readReports();let remote=[];if(!currentUser()||currentUser().role==="warehouse")return;
  if(API_BASE&&navigator.onLine&&token()){try{const response=await fetch(API_BASE+"/api/reports",{headers:authHeaders()});if(response.status===401){logout();throw new Error("نشست پایان یافته؛ دوباره وارد شوید.");}if(!response.ok)throw new Error("دریافت گزارش‌ها ناموفق بود");remote=await response.json();remoteReportsCache=remote;if(crewMode()==="technical")renderTechnical();await loadInventoryForDevice();updateOpeningBalances();}catch(error){statusEl.textContent=error.message||"گزارش‌های سرور دریافت نشدند.";}}
  renderReports(local,remote);updateSyncStatus();
 }

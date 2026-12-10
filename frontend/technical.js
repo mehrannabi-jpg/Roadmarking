@@ -40,12 +40,13 @@ function reviewCard(entry){
 }
 function renderTechnical(){
  const root=document.getElementById("technical-panels"),u=currentUser();if(!u||!["admin","technical"].includes(u.role))return;
- const tabs=[["pending","تایید نشده"],["approved","تایید شده"],["manualpay","دستمزد دستی"],["supervisors","دستمزد ناظرین"],["operators","کارانه اپراتورها و کمک‌اپراتورها"],["maintenance","دستمزد خط‌نگهداری"],["settings","مبانی محاسبه"],["projects","کد پروژه مناطق"]];
+ const tabs=[["pending","تایید نشده"],["approved","تایید شده"],["receipts","مغایرت دریافتی انبار"],["manualpay","دستمزد دستی"],["supervisors","دستمزد ناظرین"],["operators","کارانه اپراتورها و کمک‌اپراتورها"],["maintenance","دستمزد خط‌نگهداری"],["settings","مبانی محاسبه"],["projects","کد پروژه مناطق"]];
  if(["operators","settings"].includes(technicalTab))renderPayLegacy();else root.replaceChildren();
  const nav=mEl("nav","technical-tabs");for(const [key,label] of tabs){const b=mButton(label,()=>{technicalTab=key;renderTechnical();});b.classList.toggle("active",technicalTab===key);nav.append(b);}root.prepend(nav);
  const entries=reviewEntries(),approved=entries.filter(x=>x.status==="approved");if(technicalTab==="operators")return;
  if(technicalTab==="settings"&&u.role!=="admin"){root.append(mEl("p","hint","تنظیم مبانی فقط در اختیار مدیر است."));return;}
  const panel=mEl("section","panel");root.append(panel);
+ if(technicalTab==="receipts"){renderReceiptReview(panel);return;}
  if(technicalTab==="projects"){renderProjects(panel,u);return;}
  if(["pending","approved"].includes(technicalTab)){panel.append(mEl("h2",null,technicalTab==="pending"?"گزارش‌های تایید نشده":"گزارش‌های تایید شده"),mEl("p","hint","گردش بررسی فعلاً روی همین دستگاه است؛ ارسال بین گوشی‌ها نیازمند سرور مرکزی است."));const search=mEl("input");search.type="search";search.placeholder="جستجوی نام، تاریخ، شماره و منطقه";const project=projectFilter(()=>draw());const sort=reportSortSelect();panel.append(search,mLabel("کد پروژه",project),mLabel("مرتب‌سازی",sort));const list=mEl("div");panel.append(list);
  const filtered=()=>sortEntries(entries.filter(x=>x.status===technicalTab&&matchesProject(x.report,project.value)&&reportSearch([x.report.crew,x.report.operator,x.report.region,x.report.date||isoToJalali(x.report.report_date),x.report.report_no],search.value)),sort.value);
