@@ -11,7 +11,7 @@ from typing import Generator, Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import Date, DateTime, Float, ForeignKey, Integer, Numeric, String, create_engine, func, select, inspect, text, update
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -99,6 +99,12 @@ class ReportItem(Base):
     effective_length_m: Mapped[float] = mapped_column(Float, default=0)
     report: Mapped[Report] = relationship(back_populates="items")
 
+class RegionProject(Base):
+    __tablename__ = "region_projects"
+    region: Mapped[str] = mapped_column(String(120), primary_key=True)
+    project_code: Mapped[str] = mapped_column(String(120))
+
+
 class WarehouseMaterial(Base):
     __tablename__ = "warehouse_materials"
     name: Mapped[str] = mapped_column(String(120), primary_key=True)
@@ -115,6 +121,8 @@ class WarehouseMovement(Base):
     crew_type: Mapped[str] = mapped_column(String(10))
     destination: Mapped[str] = mapped_column(String(120))
     project_code: Mapped[str] = mapped_column(String(120))
+    region: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    counted_balance: Mapped[Decimal | None] = mapped_column(Numeric(18, 6), nullable=True)
     material: Mapped[str] = mapped_column(ForeignKey("warehouse_materials.name"))
     quantity: Mapped[Decimal] = mapped_column(Numeric(18, 6))
     balance: Mapped[Decimal] = mapped_column(Numeric(18, 6))
@@ -143,6 +151,8 @@ with engine.begin() as connection:
     movement_columns = {column["name"] for column in inspect(connection).get_columns("warehouse_movements")}
     for name, definition in {
         "status": "VARCHAR(20) NOT NULL DEFAULT 'posted'",
+        "region": "VARCHAR(120)",
+        "counted_balance": "NUMERIC(18, 6)",
         "delivered_quantity": "NUMERIC(18, 6)",
         "delivered_material": "VARCHAR(120)",
         "crew_quantity": "NUMERIC(18, 6)",
@@ -153,6 +163,25 @@ with engine.begin() as connection:
     }.items():
         if name not in movement_columns:
             connection.execute(text(f"ALTER TABLE warehouse_movements ADD COLUMN {name} {definition}"))
+    # Empty project code represents the shared balance of one crew or machine.
+    # Deleting and transferring legacy rows in the same transaction makes this restart-safe.
+    old_balances = connection.execute(text(
+        "DELETE FROM warehouse_balances WHERE project_code <> '' "
+        "RETURNING crew_type, destination, material, quantity"
+    )).all()
+    consolidated = {}
+    for crew_type, destination, material, quantity in old_balances:
+        key = (crew_type, destination, material)
+        consolidated[key] = consolidated.get(key, Decimal(0)) + Decimal(str(quantity))
+    for (crew_type, destination, material), quantity in consolidated.items():
+        table = WarehouseBalance.__table__
+        insert = sqlite_insert if engine.dialect.name == "sqlite" else postgres_insert
+        connection.execute(insert(table).values(
+            crew_type=crew_type, destination=destination, material=material, project_code="", quantity=quantity
+        ).on_conflict_do_update(
+            index_elements=["crew_type", "destination", "material", "project_code"],
+            set_={"quantity": table.c.quantity + quantity},
+        ))
     columns = {column["name"] for column in inspect(engine).get_columns("reports")}
     if "project_code" not in columns:
         connection.execute(text("ALTER TABLE reports ADD COLUMN project_code VARCHAR(120)"))
@@ -460,7 +489,7 @@ class MaterialInput(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
     name: str = Field(min_length=1, max_length=120)
     unit: str = Field(min_length=1, max_length=32)
-    category: Literal["cold", "hot", "dual", "other"] = "other"
+    category: Literal["cold", "hot", "dual", "equipment", "other"] = "other"
 
 
 class MovementInput(BaseModel):
@@ -469,12 +498,32 @@ class MovementInput(BaseModel):
     kind: Literal["received", "consumed", "returned"]
     crew_type: Literal["manual", "axial"]
     destination: str = Field(min_length=1, max_length=120)
-    project_code: str = Field(min_length=1, max_length=120)
+    project_code: str = Field(default="", max_length=120)
+    region: str | None = Field(default=None, min_length=1, max_length=120)
+    counted_balance: Decimal | None = Field(default=None, ge=0, max_digits=15, decimal_places=6)
     material: str = Field(min_length=1, max_length=120)
-    quantity: Decimal = Field(gt=0, max_digits=15, decimal_places=6)
+    quantity: Decimal = Field(ge=0, max_digits=15, decimal_places=6)
+
+    @model_validator(mode="after")
+    def check_movement(self):
+        if not (self.region or self.project_code):
+            raise ValueError("منطقه را انتخاب کنید")
+        if self.quantity == 0 and self.counted_balance is None:
+            raise ValueError("مقدار گردش باید بیشتر از صفر باشد")
+        if self.counted_balance is not None and self.kind != "consumed":
+            raise ValueError("ثبت مانده فقط برای تعدیل مصرف مجاز است")
+        return self
 
 
-class MovementOutput(MovementInput):
+class MovementOutput(BaseModel):
+    request_id: str
+    kind: str
+    crew_type: str
+    destination: str
+    region: str | None
+    project_code: str
+    material: str
+    counted_balance: Decimal | None
     quantity: Decimal
     status: str
     delivered_quantity: Decimal | None
@@ -489,6 +538,33 @@ class MovementOutput(MovementInput):
     created_at: datetime
 
 
+class RegionProjectInput(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    region: str = Field(min_length=1, max_length=120)
+    project_code: str = Field(default="", max_length=120)
+
+
+@app.get("/api/warehouse/region-projects")
+def list_region_projects(_: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    return {entry.region: entry.project_code for entry in db.scalars(select(RegionProject))}
+
+
+@app.post("/api/warehouse/region-projects")
+def set_region_projects(payload: list[RegionProjectInput], _: User = Depends(require_admin), db: Session = Depends(get_db)):
+    insert = sqlite_insert if db.bind.dialect.name == "sqlite" else postgres_insert
+    for entry in payload:
+        db.execute(insert(RegionProject).values(**entry.model_dump()).on_conflict_do_update(
+            index_elements=["region"], set_={"project_code": entry.project_code}
+        ))
+    db.commit()
+    return {entry.region: entry.project_code for entry in payload}
+
+
+def region_project(db: Session, region: str | None, fallback: str = "") -> str:
+    entry = db.get(RegionProject, region) if region else None
+    return entry.project_code if entry is not None else fallback
+
+
 @app.get("/api/warehouse/materials", response_model=list[MaterialInput])
 def warehouse_materials(_: User = Depends(get_current_user), db: Session = Depends(get_db)):
     return db.scalars(select(WarehouseMaterial).order_by(WarehouseMaterial.name)).all()
@@ -496,8 +572,8 @@ def warehouse_materials(_: User = Depends(get_current_user), db: Session = Depen
 
 @app.post("/api/warehouse/materials", response_model=MaterialInput, status_code=201)
 def add_warehouse_material(payload: MaterialInput, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    if user.role != "admin":
-        raise HTTPException(403, "تعریف قلم فقط در اختیار مدیر است")
+    if user.role not in ("admin", "warehouse"):
+        raise HTTPException(403, "تعریف قلم در اختیار انباردار و مدیر است")
     item = WarehouseMaterial(**payload.model_dump())
     db.add(item)
     try:
@@ -513,6 +589,7 @@ def warehouse_movements(
     crew_type: Literal["manual", "axial"],
     destination: str = Query(min_length=1, max_length=120),
     project_code: str = Query(default="", max_length=120),
+    region: str = Query(default="", max_length=120),
     before_id: int | None = Query(default=None, gt=0),
     kind: Literal["received", "consumed", "returned"] | None = None,
     user: User = Depends(get_current_user),
@@ -524,6 +601,8 @@ def warehouse_movements(
     )
     if project_code:
         query = query.where(WarehouseMovement.project_code == project_code)
+    if region:
+        query = query.where(WarehouseMovement.region == region)
     if user.role == "warehouse":
         query = query.where(WarehouseMovement.kind == "received", WarehouseMovement.actor_id == user.id)
     elif kind:
@@ -547,10 +626,9 @@ def warehouse_balances(
         WarehouseBalance.crew_type == crew_type,
         WarehouseBalance.destination == destination,
     )
-    if project_code:
-        query = query.where(WarehouseBalance.project_code == project_code)
-    rows = db.scalars(query.order_by(WarehouseBalance.project_code, WarehouseBalance.material)).all()
-    return [{"project_code": r.project_code, "material": r.material, "balance": str(r.quantity)} for r in rows]
+    query = query.where(WarehouseBalance.project_code == "")
+    rows = db.scalars(query.order_by(WarehouseBalance.material)).all()
+    return [{"material": r.material, "balance": str(r.quantity)} for r in rows]
 
 
 def matches_warehouse_input(existing: WarehouseMovement, data: dict) -> bool:
@@ -558,7 +636,8 @@ def matches_warehouse_input(existing: WarehouseMovement, data: dict) -> bool:
         "quantity": existing.delivered_quantity if existing.delivered_quantity is not None else existing.quantity,
         "material": existing.delivered_material or existing.material,
     }
-    return all((original[key] if key in original else getattr(existing, key)) == value for key, value in data.items())
+    return all((original[key] if key in original else getattr(existing, key)) == value
+               for key, value in data.items() if not (key == "project_code" and data["region"]))
 
 
 @app.post("/api/warehouse/movements", response_model=MovementOutput, status_code=201)
@@ -574,6 +653,7 @@ def add_warehouse_movement(payload: MovementInput, user: User = Depends(get_curr
         raise HTTPException(409, "شناسه ثبت تکراری است")
     if db.get(WarehouseMaterial, payload.material) is None:
         raise HTTPException(422, "قلم را ابتدا در انبار تعریف کنید")
+    data["project_code"] = region_project(db, payload.region, payload.project_code)
     movement = WarehouseMovement(**data, actor_id=user.id, balance=Decimal(0))
     db.add(movement)
     try:
@@ -586,40 +666,55 @@ def add_warehouse_movement(payload: MovementInput, user: User = Depends(get_curr
         raise HTTPException(409, "شناسه ثبت تکراری است") from None
 
     if payload.kind == "received":
-        movement.status = "pending"
         movement.delivered_quantity = payload.quantity
         movement.delivered_material = payload.material
+        movement.balance = update_warehouse_balance(db, movement, payload.quantity)
+    elif payload.kind == "returned":
+        available = db.get(WarehouseBalance, warehouse_balance_key(movement))
+        if available is None or available.quantity < payload.quantity:
+            raise HTTPException(409, "مقدار برگشتی از موجودی اکیپ بیشتر است")
+        movement.status = "return_pending"
+        movement.delivered_quantity = payload.quantity
     else:
-        movement.balance = update_warehouse_balance(db, movement, -payload.quantity)
+        movement.balance = update_warehouse_balance(db, movement, -payload.quantity, payload.counted_balance)
     db.commit()
     return movement
 
 
-def update_warehouse_balance(db: Session, movement: WarehouseMovement, delta: Decimal) -> Decimal:
-    key = {name: getattr(movement, name) for name in ("crew_type", "destination", "project_code", "material")}
+def warehouse_balance_key(movement: WarehouseMovement) -> dict:
+    key = {name: getattr(movement, name) for name in ("crew_type", "destination", "material")}
+    return {**key, "project_code": ""}
+
+
+def update_warehouse_balance(db: Session, movement: WarehouseMovement, delta: Decimal, counted_balance: Decimal | None = None) -> Decimal:
+    key = warehouse_balance_key(movement)
     insert = sqlite_insert if db.bind.dialect.name == "sqlite" else postgres_insert
     db.execute(insert(WarehouseBalance).values(**key, quantity=0).on_conflict_do_nothing(index_elements=list(key)))
-    balance = db.scalar(
-        update(WarehouseBalance).filter_by(**key)
-        .where(func.round(WarehouseBalance.quantity + delta, 6) >= 0)
-        .values(quantity=func.round(WarehouseBalance.quantity + delta, 6))
-        .returning(WarehouseBalance.quantity)
-    )
+    new_quantity = func.round(WarehouseBalance.quantity + delta, 6)
+    statement = update(WarehouseBalance).filter_by(**key).where(new_quantity >= 0)
+    if counted_balance is not None:
+        statement = statement.where(new_quantity == counted_balance)
+    balance = db.scalar(statement.values(quantity=new_quantity).returning(WarehouseBalance.quantity))
     if balance is None:
         db.rollback()
-        raise HTTPException(409, "موجودی این قلم برای اکیپ و پروژه کافی نیست")
+        raise HTTPException(409, "موجودی کافی نیست یا تغییر کرده است. مانده را به‌روزرسانی کنید.")
     return balance
 
 
 @app.get("/api/warehouse/receipts/disputes", response_model=list[MovementOutput])
 def list_receipt_disputes(
+    review_state: Literal["pending", "approved"] = "pending",
     project_code: str = Query(default="", max_length=120),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     if user.role not in ("admin", "technical"):
         raise HTTPException(403, "فهرست مغایرت‌ها در اختیار دفتر فنی است")
-    query = select(WarehouseMovement).where(WarehouseMovement.kind == "received", WarehouseMovement.status == "disputed")
+    query = select(WarehouseMovement)
+    if review_state == "approved":
+        query = query.where(WarehouseMovement.kind == "returned", WarehouseMovement.status == "approved")
+    else:
+        query = query.where(WarehouseMovement.status.in_(("disputed", "pending", "return_pending")))
     if project_code:
         query = query.where(WarehouseMovement.project_code == project_code)
     return db.scalars(query.order_by(WarehouseMovement.id.desc()).limit(200)).all()
@@ -640,9 +735,14 @@ def decide_receipt(receipt_id: int, decision: ReceiptDecision, user: User = Depe
     if user.role not in allowed:
         raise HTTPException(403, "دسترسی بررسی این رسید را ندارید")
     receipt = db.get(WarehouseMovement, receipt_id)
-    if receipt is None or receipt.kind != "received":
+    if receipt is None or (receipt.kind != "received" and not (office and receipt.kind == "returned")):
         raise HTTPException(404, "رسید پیدا نشد")
-    expected = "disputed" if office else "pending"
+    if office:
+        expected = "return_pending" if receipt.kind == "returned" else receipt.status
+        if receipt.kind == "received" and expected not in ("pending", "disputed"):
+            raise HTTPException(409, "این رسید قبلاً بررسی شده است")
+    else:
+        expected = "pending"
     if receipt.status != expected:
         raise HTTPException(409, "این رسید قبلاً بررسی شده است")
     if decision.action == "dispute":
@@ -652,7 +752,7 @@ def decide_receipt(receipt_id: int, decision: ReceiptDecision, user: User = Depe
     elif office:
         if decision.quantity is None or not decision.note:
             raise HTTPException(422, "مقدار نهایی و شرح اصلاح دفتر فنی را وارد کنید")
-        material = decision.material or receipt.material
+        material = receipt.material if receipt.kind == "returned" else decision.material or receipt.material
         if db.get(WarehouseMaterial, material) is None:
             raise HTTPException(422, "قلم نهایی در انبار تعریف نشده است")
         changes = dict(status="approved", material=material, quantity=decision.quantity, review_note=decision.note, reviewer_id=user.id)
@@ -665,7 +765,7 @@ def decide_receipt(receipt_id: int, decision: ReceiptDecision, user: User = Depe
         raise HTTPException(409, "این رسید قبلاً بررسی شده است")
     db.refresh(receipt)
     if receipt.status == "approved":
-        receipt.balance = update_warehouse_balance(db, receipt, receipt.quantity)
+        receipt.balance = update_warehouse_balance(db, receipt, -receipt.quantity if receipt.kind == "returned" else receipt.quantity)
     db.commit()
     return receipt
 
@@ -720,7 +820,7 @@ def create_report(payload: ReportInput, user: User = Depends(get_current_user), 
     report = Report(
         client_id=payload.client_id, owner_user_id=user.id,
         report_date=payload.report_date, region=payload.region.strip(),
-        project_code=(payload.project_code or "").strip() or None,
+        project_code=region_project(db, payload.region.strip(), (payload.project_code or "").strip()) or None,
         device_name=payload.device_name.strip(), operator=payload.operator.strip(), assistant_operator=payload.assistant_operator.strip(),
         supervisor_name=payload.supervisor_name.strip() or user.display_name,
         white_opening=white_opening, white_received=payload.white_received,

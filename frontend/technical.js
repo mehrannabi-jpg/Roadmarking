@@ -40,7 +40,7 @@ function reviewCard(entry){
 }
 function renderTechnical(){
  const root=document.getElementById("technical-panels"),u=currentUser();if(!u||!["admin","technical"].includes(u.role))return;
- const tabs=[["pending","تایید نشده"],["approved","تایید شده"],["receipts","مغایرت دریافتی انبار"],["manualpay","دستمزد دستی"],["supervisors","دستمزد ناظرین"],["operators","کارانه اپراتورها و کمک‌اپراتورها"],["maintenance","دستمزد خط‌نگهداری"],["settings","مبانی محاسبه"],["projects","کد پروژه مناطق"]];
+ const tabs=[["pending","تایید نشده"],["approved","تایید شده"],["receipts","تأیید گزارش‌های انبار"],["manualpay","دستمزد دستی"],["supervisors","دستمزد ناظرین"],["operators","کارانه اپراتورها و کمک‌اپراتورها"],["maintenance","دستمزد خط‌نگهداری"],["settings","مبانی محاسبه"],["projects","کد پروژه مناطق"]];
  if(["operators","settings"].includes(technicalTab))renderPayLegacy();else root.replaceChildren();
  const nav=mEl("nav","technical-tabs");for(const [key,label] of tabs){const b=mButton(label,()=>{technicalTab=key;renderTechnical();});b.classList.toggle("active",technicalTab===key);nav.append(b);}root.prepend(nav);
  const entries=reviewEntries(),approved=entries.filter(x=>x.status==="approved");if(technicalTab==="operators")return;
@@ -105,8 +105,45 @@ function renderWageReport(panel,entries,tab){
  [filter,from,to,person,sort].forEach(x=>x.onchange=draw);filter.oninput=draw;panel.append(mButton("چاپ جمع دستمزد / PDF",()=>printWageRows(exportRows,"صورت دستمزد",person.value)),mButton("اکسل دستمزد",()=>saveXlsxFile(wageWorkbook(exportRows),"wages-"+tab+".xlsx",panel).catch(e=>alert(e.message))));draw();
 }
 
-function projectCode(r){return r.project_code||payRead().projects?.[r.region]||"—";}
-function renderProjects(panel,u){const s=payRead();s.projects??={};panel.append(mEl("h2",null,"کد پروژه مناطق"));const form=mEl("form"),fields=[];for(const opt of document.getElementById("region").options){if(!opt.value)continue;const x=mEl("input");x.value=s.projects[opt.value]||"";x.disabled=u.role!=="admin";fields.push([opt.value,x]);form.append(mLabel(opt.value,x));}if(u.role==="admin"){const b=mEl("button","button primary","ذخیره کد پروژه‌ها");b.type="submit";form.append(b);form.onsubmit=e=>{e.preventDefault();const latest=payRead();latest.projects=Object.fromEntries(fields.map(([k,x])=>[k,x.value.trim()]));localStorage.setItem(payKey,JSON.stringify(latest));renderTechnical();};}panel.append(form);}
+let centralRegionProjects={};
+async function loadRegionProjects(){
+ if(LOCAL_DEMO||!currentUser()||!API_BASE||!navigator.onLine)return;
+ try{centralRegionProjects=await warehouseRequest("region-projects");}catch{ /* Local project settings remain available offline. */ }
+}
+function projectCode(r){
+ return r.project_code||centralRegionProjects[r.region]||payRead().projects?.[r.region]||"—";
+}
+function renderProjects(panel,u){
+ panel.append(mEl("h2",null,"کد پروژه مناطق"));
+ const form=mEl("form"),fields=[];
+ for(const opt of document.getElementById("region").options){
+  if(!opt.value)continue;
+  const input=mEl("input");
+  input.value=centralRegionProjects[opt.value]??payRead().projects?.[opt.value]??"";
+  input.disabled=u.role!=="admin";
+  input.maxLength=120;
+  fields.push([opt.value,input]);
+  form.append(mLabel(opt.value,input));
+ }
+ if(u.role==="admin"){
+  const save=mEl("button","button primary","ذخیره کد پروژه‌ها");
+  save.type="submit";
+  const status=mEl("p","manual-alert");
+  form.append(save,status);
+  form.onsubmit=async event=>{
+   event.preventDefault();
+   const payload=fields.map(([region,input])=>({region,project_code:input.value.trim()}));
+   save.disabled=true;
+   try{
+    const projects=LOCAL_DEMO?Object.fromEntries(payload.map(item=>[item.region,item.project_code])):await warehouseRequest("region-projects",null,payload);
+    centralRegionProjects=LOCAL_DEMO?{}:projects;
+    localStorage.setItem(payKey,JSON.stringify({...payRead(),projects}));
+    status.textContent="کد پروژه مناطق ذخیره شد.";
+   }catch(error){status.textContent=error.message;}finally{save.disabled=false;}
+  };
+ }
+ panel.append(form);
+}
 function reportSortSelect(){const s=mSelect(["تاریخ جدید به قدیم","تاریخ قدیم به جدید","منطقه","نام اکیپ"]);s.required=false;return s;}
 function sortEntries(items,mode){const get=x=>x.report||x;return [...items].sort((a,b)=>{const x=get(a),y=get(b);if(mode==="منطقه")return String(x.region).localeCompare(String(y.region),"fa",{numeric:true});if(mode==="نام اکیپ")return String(x.crew||x.operator||"").localeCompare(String(y.crew||y.operator||""),"fa");const date=r=>{try{return r.report_date||jalaliToISO(r.date);}catch{return "";}};return mode==="تاریخ قدیم به جدید"?date(x).localeCompare(date(y)):date(y).localeCompare(date(x));});}
 function withWageTotal(rows){if(!rows.length)return rows;const total=rows.slice(1).reduce((a,r)=>a+(Number(r[r.length-1])||0),0),last=Array(rows[0].length).fill("");last[0]="جمع کل (ریال)";last[last.length-1]=total;return [...rows,last];}
