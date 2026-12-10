@@ -36,13 +36,20 @@ function reviewEntries(){
 }
 function reviewCard(entry){
  const r=entry.report,card=mEl("article","report-card");card.append(mEl("small",null,"کد پروژه: "+projectCode(r)+(entry.edited?" | ویرایش شده":"")));card.append(mEl("h3",null,"گزارش "+(r.report_no||r.id)),mEl("p",null,(r.date||isoToJalali(r.report_date))+" | "+(r.crew||r.operator)+" | "+r.region));
- if(entry.kind==="manual"){card.append(manualTable(["قلم","قبلی","دریافتی","مصرف","برگشتی","مانده"],manualMaterials.filter(k=>r.opening?.[k]||r.received?.[k]||r.consumed?.[k]||r.returned?.[k]||r.balance?.[k]).map(k=>[k,r.opening?.[k]||0,r.received?.[k]||0,r.consumed?.[k]||0,r.returned?.[k]||0,r.balance?.[k]||0])),manualTable(["ردیف","آدرس","الگو","زیرردیف","رنگ","تعداد","متر طول","مترمربع","لاک","گلاسبید"],r.operations.flatMap((o,i)=>o.details.map(d=>[i+1,o.address,o.pattern,d.component,d.color,d.count,d.total_m,d.area_m2,yesNo(d.lacquer),yesNo(d.glass_beads)]))));}
- else card.append(manualTable(["آدرس","روش اجرا","نوع خط","طول هر خط","تعداد","متر طول","قلم مصرفی","پرایمر","لاک","گلاسبید"],(r.items||[]).map(i=>[i.address,i.pay_method,i.marking_type,i.length_m,i.line_count,i.length_m*i.line_count,i.material,yesNo(i.primer),yesNo(i.lacquer),yesNo(i.glass_beads)])));
+ if(entry.kind==="manual"){card.append(manualTable(["قلم","قبلی","دریافتی","مصرف","برگشتی","مانده"],manualMaterials.filter(k=>r.opening?.[k]||r.received?.[k]||r.consumed?.[k]||r.returned?.[k]||r.balance?.[k]).map(k=>[k,r.opening?.[k]||0,r.received?.[k]||0,r.consumed?.[k]||0,r.returned?.[k]||0,r.balance?.[k]||0])),manualTable(["ردیف","آدرس","الگو","زیرردیف","رنگ","تعداد","طول مفید (متر)","مترمربع","لاک","گلاسبید"],r.operations.flatMap((o,i)=>o.details.map(d=>[i+1,o.address,o.pattern,d.component,d.color,d.count,d.total_m,d.area_m2,yesNo(d.lacquer),yesNo(d.glass_beads)]))));}
+ else{
+  card.append(manualTable(["آدرس","روش اجرا","نوع خط","طول هر خط","تعداد","طول کل (متر)","قسمت پر","قسمت خالی","طول مفید (متر)","قلم مصرفی","پرایمر","لاک","گلاسبید"],(r.items||[]).map(item=>{
+   const m=axialMarkingMeasure(item);
+   return [item.address,item.pay_method,item.marking_type,item.length_m,item.line_count,m.total,m.filled,m.empty,m.useful,item.material,yesNo(item.primer),yesNo(item.lacquer),yesNo(item.glass_beads)];
+  })));
+ }
+ const useful=entry.kind==="manual"?(r.operations||[]).flatMap(operation=>operation.details||[]).reduce((sum,item)=>sum+Number(item.total_m||0),0):effectiveTotal(r.items);
+ card.append(mEl("strong",null,"جمع طول مفید خط‌کشی: "+fa(useful)+" متر"));
  return card;
 }
 function renderTechnical(){
  const root=document.getElementById("technical-panels"),u=currentUser();if(!u||!["admin","technical"].includes(u.role))return;
- const tabs=[["pending","تایید نشده"],["approved","تایید شده"],["receipts","بایگانی برگشتی انبار"],["workflow","گزارش عملیات و انبار"],["manualpay","دستمزد دستی"],["supervisors","دستمزد ناظرین"],["operators","کارانه اپراتورها و کمک‌اپراتورها"],["maintenance","دستمزد خط‌نگهداری"],["settings","مبانی محاسبه"],["projects","کد پروژه مناطق"]];
+ const tabs=[["pending","تایید نشده"],["approved","تایید شده"],["receipts","برگشتی‌های مستقل و بایگانی"],["workflow","گزارش عملیات و انبار"],["manualpay","دستمزد دستی"],["supervisors","دستمزد ناظرین"],["operators","کارانه اپراتورها و کمک‌اپراتورها"],["maintenance","دستمزد خط‌نگهداری"],["settings","مبانی محاسبه"],["projects","کد پروژه مناطق"]];
  if(["operators","settings"].includes(technicalTab))renderPayLegacy();else root.replaceChildren();
  const nav=mEl("nav","technical-tabs");for(const [key,label] of tabs){const b=mButton(label,()=>{technicalTab=key;renderTechnical();});b.classList.toggle("active",technicalTab===key);nav.append(b);}root.prepend(nav);
  const entries=reviewEntries(),approved=entries.filter(x=>x.status==="approved");if(technicalTab==="operators")return;
@@ -190,8 +197,8 @@ function wageWorkbook(rows){
 }
 async function exportTechnicalReports(entries,panel){
  const reports=[["شماره گزارش","تاریخ","نوع اکیپ","اکیپ یا دستگاه","منطقه","کد پروژه","وضعیت"]];
- const axial=[["شماره گزارش","کد پروژه","آدرس","روش اجرا","مجموع متر","طول مفید","قلم مصرفی","پرایمر","لاک","گلاسبید"]];
- const manual=[["شماره گزارش","کد پروژه","آدرس","الگو","رنگ","متر طول","متر مربع","لاک","گلاسبید"]];
+ const axial=[["شماره گزارش","کد پروژه","آدرس","روش اجرا","مجموع متر","قسمت پر","قسمت خالی","طول مفید","قلم مصرفی","پرایمر","لاک","گلاسبید"]];
+ const manual=[["شماره گزارش","کد پروژه","آدرس","الگو","رنگ","طول مفید (متر)","متر مربع","لاک","گلاسبید"]];
  for(const {report:r,kind,status} of entries){
   const number=r.report_no||r.id, code=projectCode(r);
   reports.push([number,r.date||isoToJalali(r.report_date),kind==="manual"?"دستی":"محوری",r.crew||r.device_name,r.region,code,status==="approved"?"تأیید شده":"در انتظار تأیید"]);
@@ -200,10 +207,13 @@ async function exportTechnicalReports(entries,panel){
     for(const detail of operation.details||[])manual.push([number,code,operation.address,operation.pattern,detail.color,detail.total_m,detail.area_m2,yesNo(detail.lacquer),yesNo(detail.glass_beads)]);
    }
   }else{
-   for(const item of r.items||[])axial.push([number,code,item.address,item.pay_method,item.total_length_m,item.effective_length_m,item.material,yesNo(item.primer),yesNo(item.lacquer),yesNo(item.glass_beads)]);
+   for(const item of r.items||[]){
+    const m=axialMarkingMeasure(item);
+    axial.push([number,code,item.address,item.pay_method,m.total,m.filled,m.empty,m.useful,item.material,yesNo(item.primer),yesNo(item.lacquer),yesNo(item.glass_beads)]);
+   }
   }
  }
  try{
-  await saveXlsxFile([{name:"فهرست گزارش‌ها",rows:reports},{name:"عملیات محوری",rows:axial,totals:[4,5]},{name:"عملیات دستی",rows:manual,totals:[5,6]}],"technical-reports.xlsx",panel);
+  await saveXlsxFile([{name:"فهرست گزارش‌ها",rows:reports},{name:"عملیات محوری",rows:axial,totals:[4,7]},{name:"عملیات دستی",rows:manual,totals:[5,6]}],"technical-reports.xlsx",panel);
  }catch(error){alert(error.message);}
 }

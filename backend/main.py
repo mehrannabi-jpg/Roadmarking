@@ -616,7 +616,7 @@ def warehouse_movements(
     if region:
         query = query.where(WarehouseMovement.region == region)
     if user.role == "warehouse":
-        query = query.where(((WarehouseMovement.kind == "received") & (WarehouseMovement.actor_id == user.id)) | (WarehouseMovement.kind == "returned"))
+        query = query.where(WarehouseMovement.kind == "received", WarehouseMovement.actor_id == user.id)
     elif kind:
         query = query.where(WarehouseMovement.kind == kind)
     if before_id:
@@ -720,11 +720,11 @@ def list_receipt_disputes(
 ):
     if user.role not in ("admin", "technical"):
         raise HTTPException(403, "فهرست مغایرت‌ها در اختیار دفتر فنی است")
-    query = select(WarehouseMovement)
+    query = select(WarehouseMovement).where(WarehouseMovement.kind == "returned")
     if review_state == "approved":
-        query = query.where(WarehouseMovement.kind == "returned", WarehouseMovement.status == "approved")
+        query = query.where(WarehouseMovement.status == "approved")
     else:
-        return []
+        query = query.where(WarehouseMovement.status == "return_pending", WarehouseMovement.work_report_id.is_(None))
     if project_code:
         query = query.where(WarehouseMovement.project_code == project_code)
     return db.scalars(query.order_by(WarehouseMovement.id.desc()).limit(200)).all()
@@ -740,37 +740,28 @@ class ReceiptDecision(BaseModel):
 
 @app.post("/api/warehouse/receipts/{receipt_id}/decision", response_model=MovementOutput)
 def decide_receipt(receipt_id: int, decision: ReceiptDecision, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    if decision.action == "finalize":
-        raise HTTPException(403, "تأیید اقلام برگشتی و مغایرت در اختیار انباردار است")
+    technical = decision.action == "finalize"
     warehouse = decision.action == "warehouse_approve"
-    allowed = ("admin", "warehouse") if warehouse else ("admin", "operator", "manager", "supervisor")
+    allowed = ("admin", "technical") if technical else ("admin", "warehouse") if warehouse else ("admin", "operator", "manager", "supervisor")
     if user.role not in allowed:
         raise HTTPException(403, "دسترسی بررسی این رسید را ندارید")
     receipt = db.get(WarehouseMovement, receipt_id)
-    if receipt is None or (receipt.kind != "received" and not (warehouse and receipt.kind == "returned")):
+    if receipt is None or receipt.kind != ("returned" if technical else "received") or (technical and receipt.work_report_id):
         raise HTTPException(404, "رسید پیدا نشد")
-    if warehouse:
-        expected = "return_pending" if receipt.kind == "returned" else "disputed"
-    else:
-        expected = "pending"
+    expected = "return_pending" if technical else "disputed" if warehouse else "pending"
     if receipt.status != expected:
         raise HTTPException(409, "این رسید قبلاً بررسی شده است")
     if decision.action == "dispute":
         if not decision.note or decision.quantity is None:
             raise HTTPException(422, "مقدار واقعی و شرح مغایرت را وارد کنید")
         changes = dict(status="disputed", crew_quantity=decision.quantity, discrepancy_note=decision.note, crew_actor_id=user.id)
-    elif warehouse:
-        quantity = receipt.crew_quantity if receipt.kind == "received" else decision.quantity
+    elif warehouse or technical:
+        quantity = decision.quantity if technical else receipt.crew_quantity
         if quantity is None:
             quantity = receipt.quantity
         changes = dict(status="approved", quantity=quantity, review_note=decision.note, reviewer_id=user.id)
     else:
         changes = dict(status="approved", crew_quantity=receipt.quantity, crew_actor_id=user.id)
-    work = None
-    if warehouse and receipt.work_report_id:
-        work = db.scalar(select(CrewWorkReport).where(
-            CrewWorkReport.request_id == receipt.work_report_id
-        ).with_for_update())
     claimed = db.scalar(update(WarehouseMovement).where(
         WarehouseMovement.id == receipt_id, WarehouseMovement.status == expected
     ).values(**changes).returning(WarehouseMovement.id))
@@ -779,12 +770,6 @@ def decide_receipt(receipt_id: int, decision: ReceiptDecision, user: User = Depe
     db.refresh(receipt)
     if receipt.status == "approved":
         receipt.balance = update_warehouse_balance(db, receipt, -receipt.quantity if receipt.kind == "returned" else receipt.quantity)
-    if work is not None:
-        remaining = db.scalar(select(func.count()).select_from(WarehouseMovement).where(
-            WarehouseMovement.work_report_id == work.request_id, WarehouseMovement.status == "return_pending"
-        ))
-        if not remaining:
-            work.status = "technical_pending"
     db.commit()
     return receipt
 
@@ -870,7 +855,7 @@ def create_work_report(payload: WorkReportInput, user: User = Depends(get_curren
 def list_work_reports(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     query = select(CrewWorkReport)
     if user.role == "technical":
-        query = query.where(CrewWorkReport.status.in_(("technical_pending", "approved")))
+        query = query.where(CrewWorkReport.status.in_(("return_pending", "technical_pending", "approved")))
     elif user.role != "admin":
         query = query.where(CrewWorkReport.actor_id == user.id)
     return [work_response(db, row) for row in db.scalars(query.order_by(CrewWorkReport.created_at.desc()).limit(200))]
@@ -881,9 +866,8 @@ def submit_work_returns(request_id: str, payload: WorkReturnsInput, user: User =
     work = db.get(CrewWorkReport, request_id)
     if work is None or (work.actor_id != user.id and user.role != "admin"):
         raise HTTPException(404, "گزارش پیدا نشد")
-    status = "return_pending" if payload.returns else "technical_pending"
     claimed = db.scalar(update(CrewWorkReport).where(CrewWorkReport.request_id == request_id,
-        CrewWorkReport.status == "awaiting_return").values(status=status).returning(CrewWorkReport.request_id))
+        CrewWorkReport.status == "awaiting_return").values(status="technical_pending").returning(CrewWorkReport.request_id))
     if claimed is None:
         raise HTTPException(409, "برگه برگشتی قبلاً ثبت شده است")
     if len({item.material for item in payload.returns}) != len(payload.returns):
@@ -901,16 +885,44 @@ def submit_work_returns(request_id: str, payload: WorkReturnsInput, user: User =
     return work_response(db,work)
 
 
+class TechnicalReturnQuantity(BaseModel):
+    id: int = Field(gt=0)
+    quantity: Decimal = Field(ge=0, max_digits=15, decimal_places=6)
+
+
+class TechnicalWorkApproval(BaseModel):
+    returns: list[TechnicalReturnQuantity] = Field(default_factory=list, max_length=100)
+
+
 @app.post("/api/warehouse/work-reports/{request_id}/approve")
-def approve_work_report(request_id: str, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def approve_work_report(
+    request_id: str,
+    payload: TechnicalWorkApproval,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
     if user.role not in ("admin", "technical"):
         raise HTTPException(403, "تأیید گزارش در اختیار دفتر فنی است")
     claimed = db.scalar(update(CrewWorkReport).where(CrewWorkReport.request_id == request_id,
-        CrewWorkReport.status == "technical_pending").values(status="approved").returning(CrewWorkReport.request_id))
+        CrewWorkReport.status.in_(("return_pending", "technical_pending"))).values(status="approved").returning(CrewWorkReport.request_id))
     if claimed is None:
         raise HTTPException(409, "گزارش هنوز آمادهٔ تأیید نیست یا قبلاً تأیید شده است")
+    pending = db.scalars(select(WarehouseMovement).where(
+        WarehouseMovement.work_report_id == request_id,
+        WarehouseMovement.kind == "returned",
+        WarehouseMovement.status == "return_pending",
+    ).order_by(WarehouseMovement.material, WarehouseMovement.id)).all()
+    corrections = {row.id: row.quantity for row in payload.returns}
+    if len(corrections) != len(payload.returns) or corrections.keys() - {row.id for row in pending}:
+        raise HTTPException(422, "ردیف برگشتی در انتظار تأیید در این گزارش پیدا نشد")
+    for row in pending:
+        quantity = corrections.get(row.id, row.quantity)
+        row.balance = update_warehouse_balance(db, row, -quantity)
+        row.quantity = quantity
+        row.status = "approved"
+        row.reviewer_id = user.id
     db.commit()
-    return work_response(db,db.get(CrewWorkReport,request_id))
+    return work_response(db, db.get(CrewWorkReport, request_id))
 
 
 @app.get("/api/inventory/current")
