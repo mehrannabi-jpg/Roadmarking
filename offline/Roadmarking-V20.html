@@ -143,6 +143,11 @@ input[readonly]{background:#edf2f7;color:#33465a}input[type=checkbox]{width:22px
 
 .material-hint { color: #35576b; font-size: .75rem; }
 @media (max-width: 520px) { .workspace-tabs { flex-wrap: wrap; } .workspace-tabs button { flex-basis: 44%; } }
+
+.material-balance {
+  display: block;
+  font-size: .72rem;
+}
 </style>
   <link rel="icon"  type="image/jpeg">
 </head>
@@ -390,24 +395,20 @@ function initManual(){
  const status=mEl("p","manual-alert");status.setAttribute("role","status");
  const ops=mEl("div","manual-block"),operationRows=mEl("div");
  let editingId=null,warehouseStock=null;
- const refreshWarehouseStock=mountWarehouseStock(centralStock,"manual",crew,region,data=>{warehouseStock=data;refresh();});
+ const refreshWarehouseStock=mountWarehouseStock(centralStock,"manual",crew,data=>{warehouseStock=data;refresh();});
  function refresh(){
-  const assigned=new Set(warehouseStock?.balances.map(row=>row.material)||[]);
-  const colors=(warehouseStock?.materials||[]).filter(item=>assigned.has(item.name)&&(["cold","hot","dual"].includes(item.category)||(item.category==="other"&&item.name.startsWith("رنگ "))));
-  function colorFamily(item){
-   if(item.category!=="other")return item.category;
-   if(/دوجزیی|دوجزئی/.test(item.name))return "dual";
-   return item.name.includes("گرم")?"hot":"cold";
-  }
+  const colors=availablePaint(warehouseStock);
   for(const select of operationRows.querySelectorAll(".manual-color")){
    const previous=select.value||select.dataset.savedColor;
    const required=select.dataset.hatchKind||select.dataset.family;
    const family={"سرد":"cold","دوجزیی":"dual"}[required];
-   const options=colors.filter(item=>!family||colorFamily(item)===family).map(item=>item.name);
-   if(previous&&select.dataset.savedColor===previous&&!options.includes(previous))options.push(previous);
+   const options=colors.filter(item=>!family||warehouseGroup(item)===family).map(item=>item.name);
+
    select.replaceChildren(new Option("انتخاب رنگ مصرفی",""),...options.map(name=>new Option(name,name)));
    if(options.includes(previous))select.value=previous;
    else if(options.length===1)select.value=options[0];
+   showMaterialBalance(select,warehouseStock);
+   select.oninput=()=>showMaterialBalance(select,warehouseStock);
    select.dispatchEvent(new Event("warehouse-color-options"));
   }
  }
@@ -674,7 +675,22 @@ async function exportTechnicalReports(entries,panel){
 <script>
 const warehouseStorageKey="roadmarking.warehouse.demo.v20";
 const warehouseKinds={received:"دریافتی از انبار",consumed:"مصرفی",returned:"برگشتی به انبار"};
-const receiptStatus={pending:"در انتظار بررسی دفتر فنی",return_pending:"برگشتی در انتظار تأیید دفتر فنی",disputed:"مغایرت · در انتظار دفتر فنی",approved:"تأیید شده",posted:"ثبت شده"};
+const receiptStatus={pending:"در انتظار تأیید اکیپ",return_pending:"برگشتی در انتظار تأیید دفتر فنی",disputed:"مغایرت · در انتظار دفتر فنی",approved:"تأیید شده",posted:"ثبت شده"};
+const warehouseGroups={cold:"رنگ سرد",hot:"رنگ گرم",dual:"رنگ دوجزئی",equipment:"تجهیزات",other:"سایر اقلام"};
+function warehouseGroup(item){
+ const name=item?.name||"";
+ if(item?.category==="equipment")return "equipment";
+ if(/دوجز[یئ]ی/.test(name.replace(/[‌\s]/g,"")))return "dual";
+ if(name.startsWith("رنگ ")&&name.includes("سرد"))return "cold";
+ if(name.startsWith("رنگ ")&&name.includes("گرم"))return "hot";
+ return item?.category||"other";
+}
+function warehouseGroupSelect(){
+ const select=mEl("select");
+ select.add(new Option("همه اقلام",""));
+ for(const [key,label] of Object.entries(warehouseGroups))select.add(new Option(label,key));
+ return select;
+}
 const yesNo=value=>value?"بله":"خیر";
 
 async function warehouseRequest(path,params,payload){
@@ -726,12 +742,12 @@ async function addWarehouseMovement(payload){
  const data=readDemoWarehouse();
  const retry=data.movements.find(row=>row.request_id===payload.request_id);
  if(retry)return retry;
- const key=warehouseKey(payload),pending=payload.kind==="returned";
+ const key=warehouseKey(payload),pending=payload.kind!=="consumed";
  const previous=demoBalances(data.movements).find(row=>warehouseKey(row)===key);
  const delta=Number(payload.quantity)*(payload.kind==="received"?1:-1);
  const balance=mRound(Number(previous?.balance||0)+delta);
  if(balance<0||payload.counted_balance!=null&&balance!==Number(payload.counted_balance))throw Error("موجودی کافی نیست یا تغییر کرده است. مانده را به‌روزرسانی کنید.");
- data.movements.push({...payload,balance:pending?0:balance,status:pending?"return_pending":"posted",actor_id:currentUser().id,
+ data.movements.push({...payload,balance:pending?0:balance,status:payload.kind==="received"?"pending":pending?"return_pending":"posted",actor_id:currentUser().id,
   delivered_quantity:payload.kind!=="consumed"?payload.quantity:null,delivered_material:payload.kind==="received"?payload.material:null,
   created_at:new Date().toISOString(),id:(data.movements.at(-1)?.id||0)+1});
  localStorage.setItem(warehouseStorageKey,JSON.stringify(data));
@@ -748,21 +764,20 @@ function renderWarehouse(initial={}){
  type.add(new Option("ماشین محوری","axial"));
  type.value=initial.crew_type||(crewMode()==="manual"?"manual":"axial");
  const destination=mSelect([],"انتخاب اکیپ یا دستگاه");
- const region=warehouseRegionSelect("همه مناطق");
- region.value=initial.region||"";
+ const group=warehouseGroupSelect();
  const material=mSelect([],"انتخاب قلم");
  const message=mEl("p","manual-alert");
  message.setAttribute("role","status");
  const stockEntry=mEl("div"),balances=mEl("div","warehouse-table"),history=mEl("div","warehouse-table");
  const exportButton=mButton("اکسل انبار",exportWarehouse);
  const filters=mEl("div","manual-grid");
- filters.append(mLabel("نوع اکیپ",type),mLabel("اکیپ یا دستگاه",destination),mLabel("فیلتر منطقه",region),mButton("نمایش / به‌روزرسانی",load));
+ filters.append(mLabel("نوع اکیپ",type),mLabel("اکیپ یا دستگاه",destination),mLabel("گروه اقلام",group),mButton("نمایش / به‌روزرسانی",load));
  panel.append(mEl("h2",null,warehouseOnly?"ثبت رسید تحویل به اکیپ":"دریافتی و گردش اقلام اکیپ"),filters,message);
  const balanceHeaders=["قلم","واحد","مانده"];
  const movementHeaders=["تاریخ","منطقه","کد پروژه","قلم","واحد","نوع گردش","مقدار","مانده شمارش‌شده","مانده","وضعیت","شرح مغایرت","نظر دفتر فنی"];
  let current,loadNumber=0,loadedMaterials=[];
  const scope=()=>({crew_type:type.value,destination:destination.value});
- const parameters=()=>({...scope(),region:region.value});
+ const parameters=scope;
  const unitOf=name=>loadedMaterials.find(item=>item.name===name)?.unit||"";
  function fillDestinations(){
   const names=type.value==="manual"?[...new Set([...manualCrews,...(payRead().extraCrews||[])])]:Array.from(document.getElementById("device-name").options,o=>o.value).filter(Boolean);
@@ -772,15 +787,16 @@ function renderWarehouse(initial={}){
   const selected=material.value;
   current=data;
   loadedMaterials=data.materials;
-  material.replaceChildren(new Option("انتخاب قلم",""),...loadedMaterials.map(item=>new Option(item.name+" ("+item.unit+")",item.name)));
-  material.value=loadedMaterials.some(item=>item.name===selected)?selected:"";
-  balances.replaceChildren(manualTable(balanceHeaders,balanceRows(data.balances)));
-  if(canConsume)stockEntry.replaceChildren(renderStockEntries(data,scope(),()=>entryRegion.value||region.value,load));
+  material.replaceChildren(new Option("انتخاب قلم",""),...loadedMaterials.filter(item=>!group.value||warehouseGroup(item)===group.value).map(item=>new Option(item.name+" ("+item.unit+")",item.name)));
+  material.value=Array.from(material.options).some(option=>option.value===selected)?selected:"";
+  const filtered=filterWarehouseGroup(data,group.value);
+  balances.replaceChildren(manualTable(balanceHeaders,balanceRows(filtered.balances)));
+  if(canConsume)stockEntry.replaceChildren(renderStockEntries(filtered,scope(),load));
   if(warehouseOnly){
-   history.replaceChildren(renderReceiptCards(data.movements,data.materials,load));
+   history.replaceChildren(renderReceiptTable(filtered.movements,filtered.materials,load));
   }else{
-   history.replaceChildren(renderReceiptCards(data.movements.filter(row=>row.kind==="received"&&["pending","disputed"].includes(row.status)),data.materials,load),
-    manualTable(movementHeaders,movementRows(data.movements)));
+   history.replaceChildren(renderReceiptTable(filtered.movements.filter(row=>row.kind==="received"),filtered.materials,load),
+    manualTable(movementHeaders,movementRows(filtered.movements)));
   }
  }
  const balanceRows=items=>items.map(r=>[r.material,unitOf(r.material),Number(r.balance)]);
@@ -817,7 +833,7 @@ function renderWarehouse(initial={}){
      all.push(...page);
     }
    }
-   await saveXlsxFile([{name:"مانده اقلام",rows:[balanceHeaders,...balanceRows(snapshot.balances)]},{name:"گردش انبار",rows:[movementHeaders,...movementRows(all)]}],"warehouse.xlsx",panel);
+   await saveXlsxFile([{name:"مانده اقلام",rows:[balanceHeaders,...balanceRows(filterWarehouseGroup(snapshot,group.value).balances)]},{name:"گردش انبار",rows:[movementHeaders,...movementRows(filterWarehouseGroup({...snapshot,movements:all},group.value).movements)]}],"warehouse.xlsx",panel);
   }catch(error){message.textContent=error.message;}
  }
 
@@ -834,55 +850,59 @@ function renderWarehouse(initial={}){
    event.preventDefault();
    const payload={name:name.value.trim(),unit:unit.value.trim(),category:category.value};
    if(!payload.name||!payload.unit)return;
+   payload.category=warehouseGroup(payload);
    add.disabled=true;
-   try{await addWarehouseMaterial(payload);materialCatalogRequest=null;catalog.reset();await load();}catch(error){message.textContent=error.message;}finally{add.disabled=false;}
+   try{await addWarehouseMaterial(payload);catalog.reset();await load();}catch(error){message.textContent=error.message;}finally{add.disabled=false;}
   };
   panel.append(catalog);
  }
- const entryRegion=warehouseRegionSelect("انتخاب منطقهٔ ثبت");
- entryRegion.value=initial.region||"";
- entryRegion.required=true;
  if(canDeliver){
-  const form=mEl("form","manual-grid"),deliveryRegion=warehouseRegionSelect("انتخاب منطقه"),quantity=mInput(0,0.000001,0.000001);
-  deliveryRegion.value=initial.region||"";
-  deliveryRegion.required=quantity.required=true;
+  const form=mEl("form","manual-grid"),quantity=mInput(0,0.000001,0.000001);
+  quantity.required=true;
   quantity.max="999999999.999999";
   const submit=mEl("button","button primary","ثبت رسید تحویل");
-  form.append(mLabel("منطقهٔ تحویل",deliveryRegion),mLabel("قلم",material),mLabel("مقدار",quantity),submit);
+  form.append(mLabel("قلم",material),mLabel("مقدار",quantity),submit);
   const post=warehouseWriter();
   form.onsubmit=async event=>{
    event.preventDefault();
-   const data={...scope(),region:deliveryRegion.value,kind:"received",material:material.value,quantity:quantity.value};
-   if(!data.destination||!data.region||!data.material)return;
+   const data={...scope(),kind:"received",material:material.value,quantity:quantity.value};
+   if(!data.destination||!data.material)return;
    submit.disabled=true;
    try{await post(data);quantity.value="";await load();}catch(error){message.textContent=error.message;}finally{submit.disabled=false;}
   };
   panel.append(form);
  }
- if(canConsume)panel.append(mLabel("منطقهٔ مصرف یا برگشتی",entryRegion),stockEntry);
+ if(canConsume)panel.append(stockEntry);
  if(warehouseOnly)panel.append(mEl("h3",null,"رسیدهای ثبت‌شدهٔ شما"),history);
  else panel.append(mEl("h3",null,"مانده فعلی"),balances,mEl("h3",null,"آخرین ۲۰۰ گردش اکیپ"),history,exportButton);
  type.onchange=()=>{fillDestinations();load();};
  destination.onchange=load;
- region.onchange=()=>{entryRegion.value=region.value;load();};
+ group.onchange=()=>{if(current)applyData(current);};
  fillDestinations();
  if(initial.destination&&Array.from(destination.options).some(option=>option.value===initial.destination))destination.value=initial.destination;
  load();
 }
 
-let materialCatalogRequest=null;
-function materialCatalog(){
- if(LOCAL_DEMO)return Promise.resolve(readDemoWarehouse().materials);
- if(!API_BASE||!token()||!navigator.onLine)return Promise.resolve([]);
- materialCatalogRequest??=warehouseRequest("materials").catch(()=>{
-  materialCatalogRequest=null;
-  return [];
- });
- return materialCatalogRequest;
+let axialWarehouseStock=null;
+function availablePaint(stock){
+ const balances=new Map((stock?.balances||[]).map(row=>[row.material,Number(row.balance)]));
+ return (stock?.materials||[]).filter(item=>["cold","hot","dual"].includes(warehouseGroup(item))&&balances.get(item.name)>0);
+}
+
+function showMaterialBalance(select,stock){
+ let hint=select.parentElement.querySelector(".material-balance");
+ if(!hint){
+  hint=mEl("small","material-hint material-balance");
+  hint.setAttribute("aria-live","polite");
+  select.after(hint);
+ }
+ const quantity=stock?.balances.find(row=>row.material===select.value)?.balance;
+ const unit=stock?.materials.find(item=>item.name===select.value)?.unit||"";
+ hint.textContent=quantity==null?"":"مانده: "+new Intl.NumberFormat("fa-IR",{maximumFractionDigits:6}).format(quantity)+" "+unit;
 }
 
 function axialMaterialCategory(method){
- if(method.includes("دوجزیی"))return "dual";
+ if(/دوجزیی|دوجزئی/.test(method))return "dual";
  if(method.includes("گرم")||method.includes("اکستروژن"))return "hot";
  return "cold";
 }
@@ -893,33 +913,37 @@ function configureAxialMaterials(row){
  const primer=row.querySelector(".line-primer"),lacquer=row.querySelector(".line-lacquer"),glass=row.querySelector(".line-glass-beads");
  const glassLabel=glass.closest("label");
  const glassHint=mEl("small","material-hint");glassLabel.append(glassHint);
- let catalog=[];
- function refresh(){
+ function refresh(resetPrimer=false){
   const category=axialMaterialCategory(method.value);
   const family={cold:"سرد",hot:"گرم",dual:"دوجزیی"}[category];
   const suggested="رنگ "+family+" "+color.value;
   const previous=material.value;
-  const choices=[...new Set([suggested,...catalog.filter(item=>item.category===category).map(item=>item.name)])];
-  material.replaceChildren(...choices.map(name=>new Option(name,name)));
-  material.value=choices.includes(previous)?previous:suggested;
+  const choices=availablePaint(axialWarehouseStock).filter(item=>warehouseGroup(item)===category&&(!/سفید|زرد/.test(item.name)||item.name.includes(color.value))).map(item=>item.name);
+  material.replaceChildren(new Option(choices.length?"انتخاب رنگ مصرفی":"رنگ دارای موجودی نیست",""),...choices.map(name=>new Option(name,name)));
+  material.value=choices.includes(previous)?previous:choices.includes(suggested)?suggested:choices.length===1?choices[0]:"";
+  showMaterialBalance(material,axialWarehouseStock);
   const needsPrimer=category==="hot";
   glassHint.textContent=method.value?"پیشنهاد برای بازتاب شبانه":"";
   const canLacquer=category==="dual";
   primer.closest("label").hidden=!needsPrimer;
   primer.disabled=!needsPrimer;
-  primer.checked=needsPrimer;
+  if(resetPrimer||!needsPrimer)primer.checked=needsPrimer;
   lacquer.closest("label").hidden=!canLacquer;
   lacquer.disabled=!canLacquer;
   if(!canLacquer)lacquer.checked=false;
  }
- method.addEventListener("change",()=>{material.value="";refresh();});
+ method.addEventListener("change",()=>{material.value="";refresh(true);});
  color.addEventListener("change",()=>{material.value="";refresh();});
- refresh();
- materialCatalog().then(items=>{catalog=items;const primerChoice=primer.checked;refresh();primer.checked=primerChoice;});
+ row.addEventListener("warehouse-stock",()=>refresh());
+ material.addEventListener("change",()=>showMaterialBalance(material,axialWarehouseStock));
+ refresh(true);
 }
 
-function warehouseRegionSelect(placeholder){
- return mSelect(Array.from(document.getElementById("region").options,o=>o.value).filter(Boolean),placeholder);
+function filterWarehouseGroup(data,group){
+ if(!group)return data;
+ const items=new Map(data.materials.map(item=>[item.name,item]));
+ const includes=row=>warehouseGroup(items.get(row.material))===group;
+ return {...data,balances:data.balances.filter(includes),movements:data.movements.filter(includes)};
 }
 
 function warehouseWriter(){
@@ -932,7 +956,7 @@ function warehouseWriter(){
  };
 }
 
-function renderStockEntries(data,scope,region,reload){
+function renderStockEntries(data,scope,reload){
  const root=mEl("div","warehouse-table");
  if(!data.balances.length){
   root.append(mEl("p","hint","هنوز قلمی از انبار برای این اکیپ یا دستگاه ثبت نشده است."));
@@ -945,7 +969,7 @@ function renderStockEntries(data,scope,region,reload){
   const item=units.get(row.material);
   const available=Number(row.balance);
   const tr=mEl("tr");
-  for(const value of [row.material,item?.category==="equipment"?"تجهیزات":"مواد و اقلام",item?.unit||"—",fa(available)])tr.append(mEl("td",null,value));
+  for(const value of [row.material,warehouseGroups[warehouseGroup(item)],item?.unit||"—",fa(available)])tr.append(mEl("td",null,value));
   if(canWrite){
    const cell=mEl("td"),controls=mEl("div","manual-grid");
    const action=mEl("select");
@@ -954,8 +978,6 @@ function renderStockEntries(data,scope,region,reload){
    const alert=mEl("p","manual-alert");alert.setAttribute("role","status");
    const post=warehouseWriter();
    const save=mButton("ثبت "+row.material,async()=>{
-    const zone=region();
-    if(!zone){alert.textContent="ابتدا منطقهٔ ثبت را انتخاب کنید.";return;}
     if(!amount.reportValidity())return;
     const value=Number(amount.value);
     const count=action.value==="count";
@@ -963,7 +985,7 @@ function renderStockEntries(data,scope,region,reload){
     if(count?quantity<0:!(quantity>0)){alert.textContent="مقدار معتبر را وارد کنید.";return;}
     save.disabled=true;
     try{
-     await post({...scope,region:zone,material:row.material,kind:count?"consumed":action.value,quantity,...(count?{counted_balance:value}:{})});
+     await post({...scope,material:row.material,kind:count?"consumed":action.value,quantity,...(count?{counted_balance:value}:{})});
      await reload();
     }catch(error){alert.textContent=error.message;save.disabled=false;}
    });
@@ -977,16 +999,30 @@ function renderStockEntries(data,scope,region,reload){
  return root;
 }
 
-function mountWarehouseStock(root,crewType,destination,region,onStock){
+function mountWarehouseStock(root,crewType,destination,onStock){
  const details=mEl("details","stock-details"),content=mEl("div","warehouse-table");
  details.open=true;
- details.append(mEl("summary",null,"موجودی انبار اکیپ و ثبت مصرف یا برگشتی"),content);
+ const group=warehouseGroupSelect();
+ details.append(mEl("summary",null,"موجودی انبار اکیپ و ثبت مصرف یا برگشتی"),mLabel("گروه اقلام موجودی",group),content);
  root.replaceChildren(details);
  let revision=0;
+ let loaded,lastDestination;
+ function show(){
+  if(!loaded)return;
+  const {data,scope}=loaded;
+  const filtered=filterWarehouseGroup(data,group.value);
+  content.replaceChildren(renderStockEntries(filtered,scope,refresh));
+  content.append(renderReceiptTable(filtered.movements.filter(row=>row.kind==="received"),filtered.materials,refresh));
+  const returns=filtered.movements.filter(row=>row.kind==="returned").slice(0,12);
+  if(returns.length)content.append(mEl("h4",null,"آخرین برگشتی‌ها"),manualTable(["قلم","مقدار","وضعیت"],returns.map(row=>[row.material,Number(row.quantity),receiptStatus[row.status]])));
+ }
  async function refresh(){
   const request=++revision;
+  if(destination.value!==lastDestination)onStock?.(null);
+  lastDestination=destination.value;
+  loaded=null;
   content.replaceChildren();
-  if(!details.open||!currentUser())return;
+  if(!currentUser()){onStock?.(null);return;}
   if(!destination.value){
    onStock?.(null);
    content.textContent="اکیپ یا دستگاه را انتخاب کنید.";
@@ -998,14 +1034,13 @@ function mountWarehouseStock(root,crewType,destination,region,onStock){
    const data=await warehouseData(scope);
    if(request!==revision)return;
    onStock?.(data);
-   const statuses=data.movements.filter(row=>row.kind==="received"||row.kind==="returned").slice(0,12);
-   content.replaceChildren(renderStockEntries(data,scope,()=>region.value,refresh));
-   if(statuses.length)content.append(mEl("h4",null,"آخرین تحویل‌ها و برگشتی‌ها"),renderReceiptCards(statuses,data.materials,refresh));
+   loaded={data,scope};
+   show();
   }catch(error){if(request===revision){onStock?.(null);content.textContent=error.message;}}
  }
  details.ontoggle=refresh;
  destination.addEventListener("change",refresh);
- region.addEventListener("change",refresh);
+ group.onchange=show;
  return refresh;
 }
 
@@ -1033,7 +1068,7 @@ async function submitReceiptDecision(receipt,decision){
     const currentBalance=demoBalances(data.movements).find(item=>warehouseKey(item)===warehouseKey(row))?.balance||0;
     if(Number(decision.quantity)>currentBalance)throw Error("موجودی برای تأیید این برگشتی کافی نیست.");
    }
-   Object.assign(row,{quantity:decision.quantity,material:row.kind==="returned"?row.material:decision.material||row.material,review_note:decision.note});
+   Object.assign(row,{quantity:row.kind==="returned"?decision.quantity:row.quantity,review_note:decision.note});
   }
   Object.assign(row,{status:"approved"});
   row.balance=demoBalances(data.movements).find(item=>warehouseKey(item)===warehouseKey(row))?.balance||0;
@@ -1069,18 +1104,17 @@ function renderReceiptCards(receipts,materials,reload,office=false){
    amount.required=true;
    amount.max="999999999.999999";
    const note=mEl("textarea");note.required=true;note.maxLength=500;
-   const material=mSelect(materials.map(item=>item.name),"انتخاب قلم");
-   material.value=receipt.material;
-   box.append(mLabel(final?"مقدار نهایی":"مقدار تحویل واقعی",amount),mLabel(final?"شرح اصلاح":"شرح مغایرت",note));
-   if(final&&receipt.kind!=="returned")box.prepend(mLabel("قلم نهایی",material));
-   const save=mButton(final?"تأیید نهایی دفتر فنی":"ارسال مغایرت به دفتر فنی",()=>{
-    if(!amount.reportValidity()||!note.reportValidity()||!note.value.trim()||(final&&!material.reportValidity()))return;
-    submit({action:kind,quantity:amount.value,note:note.value.trim(),...(final?{material:material.value}:{})},save);
+   const immutable=receipt.kind==="received";
+   amount.disabled=immutable;
+   box.append(mLabel(final?"مقدار نهایی":"مقدار تحویل واقعی",amount),mLabel(final?"شرح بررسی":"شرح مغایرت",note));
+   const save=mButton("تأیید نهایی دفتر فنی",()=>{
+    if(!amount.reportValidity()||!note.reportValidity()||!note.value.trim())return;
+    submit({action:kind,quantity:amount.value,note:note.value.trim()},save);
    });
    box.append(save);
    return box;
   }
-  if(office&&["pending","disputed","return_pending"].includes(receipt.status))card.append(correction("finalize"));
+  if(office&&["disputed","return_pending"].includes(receipt.status))card.append(correction("finalize"));
   card.append(error);list.append(card);
  }
  return list;
@@ -1100,7 +1134,7 @@ function renderReceiptReview(panel){
   results.textContent="در حال دریافت گزارش‌های انبار…";
   try{
    const [receipts,materials]=LOCAL_DEMO?
-    [readDemoWarehouse().movements.filter(row=>(reviewState==="approved"?row.kind==="returned"&&row.status==="approved":["pending","disputed","return_pending"].includes(row.status))&&(!code||normalizeProject(projectCode(row))===code)),readDemoWarehouse().materials]:
+    [readDemoWarehouse().movements.filter(row=>(reviewState==="approved"?row.kind==="returned"&&row.status==="approved":["disputed","return_pending"].includes(row.status))&&(!code||normalizeProject(projectCode(row))===code)),readDemoWarehouse().materials]:
     await Promise.all([warehouseRequest("receipts/disputes",{review_state:reviewState}),warehouseRequest("materials")]);
    if(request!==version)return;
    current=receipts.filter(row=>!code||matchesProject(row,code));
@@ -1116,6 +1150,34 @@ function renderReceiptReview(panel){
  panel.append(mEl("h2",null,"تأیید گزارش‌های انبار"),mLabel("وضعیت گزارش",state),mLabel("کد پروژه",project),mButton("به‌روزرسانی",load),download,results);
  project.onchange=state.onchange=load;
  load();
+}
+
+function renderReceiptTable(rows,materials,reload){
+ const root=mEl("section","warehouse-table");
+ root.append(mEl("h4",null,"دریافتی انبار"));
+ const canConfirm=["admin","operator","manager","supervisor"].includes(currentUser()?.role);
+ const table=manualTable(["تاریخ","قلم","گروه","مقدار","واحد","وضعیت",...(canConfirm?["تأیید"]:[])],[]);
+ const lookup=new Map(materials.map(item=>[item.name,item]));
+ for(const row of rows){
+  const item=lookup.get(row.material),tr=mEl("tr");
+  for(const value of [isoToJalali(row.created_at.slice(0,10)),row.material,warehouseGroups[warehouseGroup(item)],fa(row.quantity),item?.unit||"—",row.status==="posted"?"تأییدشدهٔ قبلی":receiptStatus[row.status]])tr.append(mEl("td",null,value));
+  if(canConfirm){
+   const td=mEl("td");
+   if(row.status==="pending"){
+    const error=mEl("p","manual-alert");
+    const button=mButton("تأیید دریافتی",async()=>{
+     button.disabled=true;
+     try{await submitReceiptDecision(row,{action:"accept"});await reload();}
+     catch(e){error.textContent=e.message;button.disabled=false;}
+    });
+    td.append(button,error);
+   }
+   tr.append(td);
+  }
+  table.tBodies[0].append(tr);
+ }
+ root.append(rows.length?table:mEl("p","hint","دریافتی ثبت نشده است."));
+ return root;
 }
 </script>
 <script>
@@ -1212,7 +1274,7 @@ async function login(event) {
   } catch (error) { message.textContent = error.message || "ارتباط با سرور برقرار نشد."; }
 }
 function logout() {
-  materialCatalogRequest=null;
+  axialWarehouseStock=null;
   sessionStorage.removeItem(TOKEN_KEY); sessionStorage.removeItem(USER_KEY); document.getElementById("manual-panels").replaceChildren();document.getElementById("technical-panels").replaceChildren();
   remoteReportsCache=[]; remoteInventoryCache=null; form.reset(); rows.replaceChildren(); addRow(); document.getElementById("report-date").value=jalaliToday(); updateAuthView(); renderReports([]); document.getElementById("login-message").textContent="از حساب خارج شدید.";
 }
@@ -1419,7 +1481,10 @@ document.getElementById("open-axial-warehouse").onclick=()=>showWorkspaceTab("wa
  crew_type:"axial",destination:document.getElementById("device-name").value,
  region:document.getElementById("region").value
 });
-const refreshAxialWarehouse=mountWarehouseStock(document.getElementById("axial-warehouse-stock"),"axial",document.getElementById("device-name"),document.getElementById("region"));
+const refreshAxialWarehouse=mountWarehouseStock(document.getElementById("axial-warehouse-stock"),"axial",document.getElementById("device-name"),data=>{
+ axialWarehouseStock=data;
+ for(const row of rows.querySelectorAll(".operation-row"))row.dispatchEvent(new Event("warehouse-stock"));
+});
 document.getElementById("logout").addEventListener("click",logout);
 document.getElementById("operator-form").addEventListener("submit",createOperator);
 form.addEventListener("input",updateTotals);
@@ -1438,6 +1503,7 @@ form.addEventListener("submit",async event=>{
  if(colorInputs.some(value=>!Number.isFinite(value)||value<0)){statusEl.textContent="مقدار رنگ (دریافتی و مصرف) نمی‌تواند منفی باشد.";return;}
  updateOpeningBalances();
  if(number("#white-opening")+number("#white-received")-number("#white-consumed")<0||number("#yellow-opening")+number("#yellow-received")-number("#yellow-consumed")<0||number("#thinner-opening")+number("#thinner-received")-number("#thinner-consumed")<0){statusEl.textContent="موجودی رنگ یا تینر کافی نیست؛ مصرف نباید از موجودی قبلی به‌علاوه دریافتی بیشتر باشد.";return;}
+ if(items.some(i=>!i.material)){statusEl.textContent="برای هر ردیف، رنگی با ماندهٔ مثبت از موجودی دستگاه انتخاب کنید.";return;}
  if(items.some(i=>!i.pay_method)){statusEl.textContent="روش اجرا برای محاسبه کارانه را انتخاب کنید.";return;}
  if(!items.length||!document.getElementById("device-name").value||!document.getElementById("operator").value||!document.getElementById("supervisor").value||items.some(item=>!item.address||!item.marking_type||![15,20].includes(item.width_cm)||!["سفید","زرد"].includes(item.color)||(item.marking_type!=="ممتد"&&item.filled_parts+item.empty_parts<=0))){statusEl.textContent="حداقل یک ردیف کامل و اطلاعات اصلی گزارش را وارد کنید.";return;}
  const totals=calculate(),whiteOpening=number("#white-opening"),whiteReceived=number("#white-received"),yellowOpening=number("#yellow-opening"),yellowReceived=number("#yellow-received"),thinnerOpening=number("#thinner-opening"),thinnerReceived=number("#thinner-received"),thinnerConsumed=number("#thinner-consumed"),reports=readReports(),id=Date.now(),user=currentUser();

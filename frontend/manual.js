@@ -40,24 +40,20 @@ function initManual(){
  const status=mEl("p","manual-alert");status.setAttribute("role","status");
  const ops=mEl("div","manual-block"),operationRows=mEl("div");
  let editingId=null,warehouseStock=null;
- const refreshWarehouseStock=mountWarehouseStock(centralStock,"manual",crew,region,data=>{warehouseStock=data;refresh();});
+ const refreshWarehouseStock=mountWarehouseStock(centralStock,"manual",crew,data=>{warehouseStock=data;refresh();});
  function refresh(){
-  const assigned=new Set(warehouseStock?.balances.map(row=>row.material)||[]);
-  const colors=(warehouseStock?.materials||[]).filter(item=>assigned.has(item.name)&&(["cold","hot","dual"].includes(item.category)||(item.category==="other"&&item.name.startsWith("رنگ "))));
-  function colorFamily(item){
-   if(item.category!=="other")return item.category;
-   if(/دوجزیی|دوجزئی/.test(item.name))return "dual";
-   return item.name.includes("گرم")?"hot":"cold";
-  }
+  const colors=availablePaint(warehouseStock);
   for(const select of operationRows.querySelectorAll(".manual-color")){
    const previous=select.value||select.dataset.savedColor;
    const required=select.dataset.hatchKind||select.dataset.family;
    const family={"سرد":"cold","دوجزیی":"dual"}[required];
-   const options=colors.filter(item=>!family||colorFamily(item)===family).map(item=>item.name);
-   if(previous&&select.dataset.savedColor===previous&&!options.includes(previous))options.push(previous);
+   const options=colors.filter(item=>!family||warehouseGroup(item)===family).map(item=>item.name);
+
    select.replaceChildren(new Option("انتخاب رنگ مصرفی",""),...options.map(name=>new Option(name,name)));
    if(options.includes(previous))select.value=previous;
    else if(options.length===1)select.value=options[0];
+   showMaterialBalance(select,warehouseStock);
+   select.oninput=()=>showMaterialBalance(select,warehouseStock);
    select.dispatchEvent(new Event("warehouse-color-options"));
   }
  }

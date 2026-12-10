@@ -135,3 +135,8 @@ input[readonly]{background:#edf2f7;color:#33465a}input[type=checkbox]{width:22px
 
 .material-hint { color: #35576b; font-size: .75rem; }
 @media (max-width: 520px) { .workspace-tabs { flex-wrap: wrap; } .workspace-tabs button { flex-basis: 44%; } }
+
+.material-balance {
+  display: block;
+  font-size: .72rem;
+}

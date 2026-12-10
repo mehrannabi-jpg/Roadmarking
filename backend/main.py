@@ -506,8 +506,6 @@ class MovementInput(BaseModel):
 
     @model_validator(mode="after")
     def check_movement(self):
-        if not (self.region or self.project_code):
-            raise ValueError("منطقه را انتخاب کنید")
         if self.quantity == 0 and self.counted_balance is None:
             raise ValueError("مقدار گردش باید بیشتر از صفر باشد")
         if self.counted_balance is not None and self.kind != "consumed":
@@ -668,7 +666,7 @@ def add_warehouse_movement(payload: MovementInput, user: User = Depends(get_curr
     if payload.kind == "received":
         movement.delivered_quantity = payload.quantity
         movement.delivered_material = payload.material
-        movement.balance = update_warehouse_balance(db, movement, payload.quantity)
+        movement.status = "pending"
     elif payload.kind == "returned":
         available = db.get(WarehouseBalance, warehouse_balance_key(movement))
         if available is None or available.quantity < payload.quantity:
@@ -714,7 +712,7 @@ def list_receipt_disputes(
     if review_state == "approved":
         query = query.where(WarehouseMovement.kind == "returned", WarehouseMovement.status == "approved")
     else:
-        query = query.where(WarehouseMovement.status.in_(("disputed", "pending", "return_pending")))
+        query = query.where(WarehouseMovement.status.in_(("disputed", "return_pending")))
     if project_code:
         query = query.where(WarehouseMovement.project_code == project_code)
     return db.scalars(query.order_by(WarehouseMovement.id.desc()).limit(200)).all()
@@ -739,7 +737,7 @@ def decide_receipt(receipt_id: int, decision: ReceiptDecision, user: User = Depe
         raise HTTPException(404, "رسید پیدا نشد")
     if office:
         expected = "return_pending" if receipt.kind == "returned" else receipt.status
-        if receipt.kind == "received" and expected not in ("pending", "disputed"):
+        if receipt.kind == "received" and expected != "disputed":
             raise HTTPException(409, "این رسید قبلاً بررسی شده است")
     else:
         expected = "pending"
@@ -752,10 +750,8 @@ def decide_receipt(receipt_id: int, decision: ReceiptDecision, user: User = Depe
     elif office:
         if decision.quantity is None or not decision.note:
             raise HTTPException(422, "مقدار نهایی و شرح اصلاح دفتر فنی را وارد کنید")
-        material = receipt.material if receipt.kind == "returned" else decision.material or receipt.material
-        if db.get(WarehouseMaterial, material) is None:
-            raise HTTPException(422, "قلم نهایی در انبار تعریف نشده است")
-        changes = dict(status="approved", material=material, quantity=decision.quantity, review_note=decision.note, reviewer_id=user.id)
+        quantity = decision.quantity if receipt.kind == "returned" else receipt.quantity
+        changes = dict(status="approved", quantity=quantity, review_note=decision.note, reviewer_id=user.id)
     else:
         changes = dict(status="approved", crew_quantity=receipt.quantity, crew_actor_id=user.id)
     claimed = db.scalar(update(WarehouseMovement).where(

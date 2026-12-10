@@ -91,7 +91,7 @@ async function login(event) {
   } catch (error) { message.textContent = error.message || "ارتباط با سرور برقرار نشد."; }
 }
 function logout() {
-  materialCatalogRequest=null;
+  axialWarehouseStock=null;
   sessionStorage.removeItem(TOKEN_KEY); sessionStorage.removeItem(USER_KEY); document.getElementById("manual-panels").replaceChildren();document.getElementById("technical-panels").replaceChildren();
   remoteReportsCache=[]; remoteInventoryCache=null; form.reset(); rows.replaceChildren(); addRow(); document.getElementById("report-date").value=jalaliToday(); updateAuthView(); renderReports([]); document.getElementById("login-message").textContent="از حساب خارج شدید.";
 }
@@ -298,7 +298,10 @@ document.getElementById("open-axial-warehouse").onclick=()=>showWorkspaceTab("wa
  crew_type:"axial",destination:document.getElementById("device-name").value,
  region:document.getElementById("region").value
 });
-const refreshAxialWarehouse=mountWarehouseStock(document.getElementById("axial-warehouse-stock"),"axial",document.getElementById("device-name"),document.getElementById("region"));
+const refreshAxialWarehouse=mountWarehouseStock(document.getElementById("axial-warehouse-stock"),"axial",document.getElementById("device-name"),data=>{
+ axialWarehouseStock=data;
+ for(const row of rows.querySelectorAll(".operation-row"))row.dispatchEvent(new Event("warehouse-stock"));
+});
 document.getElementById("logout").addEventListener("click",logout);
 document.getElementById("operator-form").addEventListener("submit",createOperator);
 form.addEventListener("input",updateTotals);
@@ -317,6 +320,7 @@ form.addEventListener("submit",async event=>{
  if(colorInputs.some(value=>!Number.isFinite(value)||value<0)){statusEl.textContent="مقدار رنگ (دریافتی و مصرف) نمی‌تواند منفی باشد.";return;}
  updateOpeningBalances();
  if(number("#white-opening")+number("#white-received")-number("#white-consumed")<0||number("#yellow-opening")+number("#yellow-received")-number("#yellow-consumed")<0||number("#thinner-opening")+number("#thinner-received")-number("#thinner-consumed")<0){statusEl.textContent="موجودی رنگ یا تینر کافی نیست؛ مصرف نباید از موجودی قبلی به‌علاوه دریافتی بیشتر باشد.";return;}
+ if(items.some(i=>!i.material)){statusEl.textContent="برای هر ردیف، رنگی با ماندهٔ مثبت از موجودی دستگاه انتخاب کنید.";return;}
  if(items.some(i=>!i.pay_method)){statusEl.textContent="روش اجرا برای محاسبه کارانه را انتخاب کنید.";return;}
  if(!items.length||!document.getElementById("device-name").value||!document.getElementById("operator").value||!document.getElementById("supervisor").value||items.some(item=>!item.address||!item.marking_type||![15,20].includes(item.width_cm)||!["سفید","زرد"].includes(item.color)||(item.marking_type!=="ممتد"&&item.filled_parts+item.empty_parts<=0))){statusEl.textContent="حداقل یک ردیف کامل و اطلاعات اصلی گزارش را وارد کنید.";return;}
  const totals=calculate(),whiteOpening=number("#white-opening"),whiteReceived=number("#white-received"),yellowOpening=number("#yellow-opening"),yellowReceived=number("#yellow-received"),thinnerOpening=number("#thinner-opening"),thinnerReceived=number("#thinner-received"),thinnerConsumed=number("#thinner-consumed"),reports=readReports(),id=Date.now(),user=currentUser();
