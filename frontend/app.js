@@ -92,6 +92,8 @@ async function login(event) {
 }
 function logout() {
   axialWarehouseStock=null;
+  centralWorkReports=[];
+  for(const key of Object.keys(workDrafts))delete workDrafts[key];
   sessionStorage.removeItem(TOKEN_KEY); sessionStorage.removeItem(USER_KEY); document.getElementById("manual-panels").replaceChildren();document.getElementById("technical-panels").replaceChildren();
   remoteReportsCache=[]; remoteInventoryCache=null; form.reset(); rows.replaceChildren(); addRow(); document.getElementById("report-date").value=jalaliToday(); updateAuthView(); renderReports([]); document.getElementById("login-message").textContent="از حساب خارج شدید.";
 }
@@ -241,7 +243,7 @@ function printReport(report,autoPrint){
  const doc='<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><title>گزارش خط‌کشی</title><style>@page{size:A4 landscape;margin:8mm}*{box-sizing:border-box}body{font-family:Tahoma,Arial,sans-serif;color:#17251e;font-size:10px;direction:rtl}h1{text-align:center;font-size:17px;margin:0 0 12px}.meta,.stock{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:8px 0}.meta div,.stock div{border:1px solid #bbb;padding:6px}.stock{grid-template-columns:repeat(4,1fr)}table{width:100%;border-collapse:collapse;margin:10px 0}th,td{border:1px solid #888;padding:4px 3px;text-align:center;font-size:9px}th{background:#e8eee9}.sum{font-weight:bold;border:1px solid #888;padding:7px;margin-top:7px}</style></head><body><h1>گزارش روزانه عملیات خط‌کشی معابر</h1>'+
  '<div class="meta"><div>تاریخ: '+isoToJalali(report.report_date)+'</div><div>دستگاه: '+escapeHtml(report.device_name||'—')+'</div><div>منطقه: '+escapeHtml(report.region||'—')+'</div><div>کد پروژه: '+escapeHtml(projectCode(report))+'</div><div>اپراتور: '+escapeHtml(report.operator||'—')+'</div><div>کمک‌اپراتور: '+escapeHtml(report.assistant_operator||'—')+'</div><div>ناظر: '+escapeHtml(report.supervisor_name||'—')+'</div><div>اکیپ خط‌نگهدار: '+escapeHtml(report.line_maintenance_team||'—')+'</div><div>تعداد نفرات: '+fa(report.line_maintenance_count||0)+'</div><div>خودرو: '+(report.vehicle_passenger?'سواری ':'')+(report.vehicle_nissan?'نیسان':'')+'</div></div>'+
  '<div class="stock"><div>سفید؛ قبلی: '+fa(report.white_opening)+'</div><div>سفید؛ دریافتی: '+fa(report.white_received)+'</div><div>سفید؛ مصرف: '+fa(report.white_consumed)+'</div><div>سفید؛ مانده: '+fa(report.white_balance)+'</div><div>زرد؛ قبلی: '+fa(report.yellow_opening)+'</div><div>زرد؛ دریافتی: '+fa(report.yellow_received)+'</div><div>زرد؛ مصرف: '+fa(report.yellow_consumed)+'</div><div>زرد؛ مانده: '+fa(report.yellow_balance)+'</div><div>تینر؛ قبلی: '+fa(report.thinner_opening)+'</div><div>تینر؛ دریافتی: '+fa(report.thinner_received)+'</div><div>تینر؛ مصرف: '+fa(report.thinner_consumed)+'</div><div>تینر؛ مانده: '+fa(report.thinner_balance)+'</div></div>'+
- '<table><thead><tr><th>ردیف</th><th>آدرس</th><th>عرض</th><th>رنگ</th><th>نوع</th><th>تعداد</th><th>هر خط</th><th>مجموع</th><th>پر</th><th>خالی</th><th>مفید</th><th>GPS شروع</th><th>GPS پایان</th><th>قلم مصرفی</th><th>افزودنی‌ها</th></tr></thead><tbody>'+rowsHtml+'</tbody></table><div class="sum">جمع کل طول مفید: '+fa(effectiveTotal(report.items))+' متر</div><div class="sum">میانگین مصرف سفید: '+(whiteAvg===null?'—':fa(whiteAvg)+' گرم/متر')+' | میانگین مصرف زرد: '+(yellowAvg===null?'—':fa(yellowAvg)+' گرم/متر')+'</div></body></html>';
+ '<table><thead><tr><th>ردیف</th><th>آدرس</th><th>عرض</th><th>رنگ</th><th>نوع</th><th>تعداد</th><th>هر خط</th><th>مجموع</th><th>پر</th><th>خالی</th><th>مفید</th><th>GPS شروع</th><th>GPS پایان</th><th>قلم مصرفی</th><th>افزودنی‌ها</th></tr></thead><tbody>'+rowsHtml+'</tbody></table><div class="sum">جمع کل طول مفید: '+fa(effectiveTotal(report.items))+' متر</div><div class="sum">میانگین مصرف سفید: '+(whiteAvg===null?'—':fa(whiteAvg)+' گرم/متر')+' | میانگین مصرف زرد: '+(yellowAvg===null?'—':fa(yellowAvg)+' گرم/متر')+'</div>'+(report.paint_rates?.length?paintRatesTable(report.paint_rates).outerHTML:'')+'</body></html>';
  const overlay=document.createElement('div');overlay.className='print-overlay';
  const toolbar=document.createElement('div');toolbar.className='print-toolbar';
  const label=document.createElement('strong');label.textContent='پیش‌نمایش گزارش';
@@ -273,6 +275,9 @@ async function exportReportsExcel(selected){
 }
 async function loadReports(){
  const local=readReports();let remote=[];if(!currentUser()||currentUser().role==="warehouse")return;
+ if(crewMode()==="technical"||currentUser().role==="technical"){
+  try{centralWorkReports=await loadWorkReports();renderTechnical();}catch{}
+ }
  if(API_BASE&&navigator.onLine&&token()){try{const response=await fetch(API_BASE+"/api/reports",{headers:authHeaders()});if(response.status===401){logout();throw new Error("نشست پایان یافته؛ دوباره وارد شوید.");}if(!response.ok)throw new Error("دریافت گزارش‌ها ناموفق بود");remote=await response.json();remoteReportsCache=remote;if(crewMode()==="technical")renderTechnical();await loadInventoryForDevice();updateOpeningBalances();}catch(error){statusEl.textContent=error.message||"گزارش‌های سرور دریافت نشدند.";}}
  renderReports(local,remote);updateSyncStatus();
 }
@@ -325,7 +330,22 @@ form.addEventListener("submit",async event=>{
  if(!items.length||!document.getElementById("device-name").value||!document.getElementById("operator").value||!document.getElementById("supervisor").value||items.some(item=>!item.address||!item.marking_type||![15,20].includes(item.width_cm)||!["سفید","زرد"].includes(item.color)||(item.marking_type!=="ممتد"&&item.filled_parts+item.empty_parts<=0))){statusEl.textContent="حداقل یک ردیف کامل و اطلاعات اصلی گزارش را وارد کنید.";return;}
  const totals=calculate(),whiteOpening=number("#white-opening"),whiteReceived=number("#white-received"),yellowOpening=number("#yellow-opening"),yellowReceived=number("#yellow-received"),thinnerOpening=number("#thinner-opening"),thinnerReceived=number("#thinner-received"),thinnerConsumed=number("#thinner-consumed"),reports=readReports(),id=Date.now(),user=currentUser();
  const report={id,report_no:nextReportNumber(),owner_user_id:user.id,client_id:crypto.randomUUID?.()||("local-"+id+"-"+Math.random().toString(36).slice(2)),synced:false,report_date:jalaliToISO(document.getElementById("report-date").value),device_name:document.getElementById("device-name").value,region:document.getElementById("region").value.trim(),project_code:projectCode({region:document.getElementById("region").value}).replace(/^—$/,""),operator:document.getElementById("operator").value,assistant_operator:document.getElementById("assistant").value,supervisor_name:document.getElementById("supervisor").value,line_maintenance_team:document.getElementById("line-maintenance-team").value,line_maintenance_count:Number(document.getElementById("line-maintenance-count").value),vehicle_passenger:document.getElementById("vehicle-passenger").checked,vehicle_nissan:document.getElementById("vehicle-nissan").checked,thinner_opening:thinnerOpening,thinner_received:thinnerReceived,thinner_consumed:thinnerConsumed,thinner_balance:thinnerOpening+thinnerReceived-thinnerConsumed,white_opening:whiteOpening,white_received:whiteReceived,white_consumed:totals.white_consumed,white_balance:whiteOpening+whiteReceived-totals.white_consumed,yellow_opening:yellowOpening,yellow_received:yellowReceived,yellow_consumed:totals.yellow_consumed,yellow_balance:yellowOpening+yellowReceived-totals.yellow_consumed,created_at:new Date().toISOString(),items:items.map(item=>({...item,white_rate_per_meter:0,yellow_rate_per_meter:0,white_consumption:0,yellow_consumption:0}))};
- try{reports.push(report);saveReports(reports);queueTechnical("axial",report);statusEl.textContent="گزارش روی گوشی ذخیره شد.";if(API_BASE&&navigator.onLine&&token())await syncReports();else if(API_BASE&&!token())statusEl.textContent="گزارش روی گوشی ذخیره شد؛ برای ثبت در پایگاه مرکزی وارد حساب شوید.";form.reset();document.getElementById("report-date").value=jalaliToday();document.getElementById("device-name").value=report.device_name;rows.replaceChildren();addRow();document.getElementById("jalali-calendar").hidden=true;updateTotals();renderReports(readReports(),remoteReportsCache);showWorkspaceTab("reports");}catch{statusEl.textContent="فضای ذخیره‌سازی دستگاه کافی نیست؛ از اطلاعات نسخه پشتیبان تهیه کنید.";}
+ const submit=form.querySelector("[type=submit]");
+ if(submit.disabled)return;
+ submit.disabled=true;
+ try{
+  await saveOperationWork("axial",report);
+  report.synced=true;
+  reports.push(report);saveReports(reports);
+  form.reset();
+  document.getElementById("report-date").value=jalaliToday();
+  document.getElementById("device-name").value=report.device_name;
+  rows.replaceChildren();addRow();
+  document.getElementById("jalali-calendar").hidden=true;
+  updateTotals();renderReports(readReports(),remoteReportsCache);
+  showWorkspaceTab("warehouse",{crew_type:"axial",destination:report.device_name});
+ }catch(error){statusEl.textContent=error.message||"ثبت گزارش کامل نشد.";}
+ finally{submit.disabled=false;}
 });
 document.getElementById("report-date").value=jalaliToday();
 addRow();loadRegionProjects().then(()=>{updateAuthView();loadReports();});updateOpeningBalances();updateTotals();

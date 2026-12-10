@@ -12,7 +12,7 @@ from typing import Generator, Literal
 from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from sqlalchemy import Date, DateTime, Float, ForeignKey, Integer, Numeric, String, create_engine, func, select, inspect, text, update
+from sqlalchemy import Date, DateTime, Float, ForeignKey, Integer, JSON, Numeric, String, create_engine, func, select, inspect, text, update
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError
@@ -105,6 +105,18 @@ class RegionProject(Base):
     project_code: Mapped[str] = mapped_column(String(120))
 
 
+class CrewWorkReport(Base):
+    __tablename__ = "crew_work_reports"
+    request_id: Mapped[str] = mapped_column(String(80), primary_key=True)
+    crew_type: Mapped[str] = mapped_column(String(10))
+    destination: Mapped[str] = mapped_column(String(120))
+    actor_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    report: Mapped[dict] = mapped_column(JSON)
+    stock: Mapped[list] = mapped_column(JSON)
+    status: Mapped[str] = mapped_column(String(20), default="awaiting_return")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
 class WarehouseMaterial(Base):
     __tablename__ = "warehouse_materials"
     name: Mapped[str] = mapped_column(String(120), primary_key=True)
@@ -122,6 +134,7 @@ class WarehouseMovement(Base):
     destination: Mapped[str] = mapped_column(String(120))
     project_code: Mapped[str] = mapped_column(String(120))
     region: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    work_report_id: Mapped[str | None] = mapped_column(String(80), nullable=True)
     counted_balance: Mapped[Decimal | None] = mapped_column(Numeric(18, 6), nullable=True)
     material: Mapped[str] = mapped_column(ForeignKey("warehouse_materials.name"))
     quantity: Mapped[Decimal] = mapped_column(Numeric(18, 6))
@@ -153,6 +166,7 @@ with engine.begin() as connection:
         "status": "VARCHAR(20) NOT NULL DEFAULT 'posted'",
         "region": "VARCHAR(120)",
         "counted_balance": "NUMERIC(18, 6)",
+        "work_report_id": "VARCHAR(80)",
         "delivered_quantity": "NUMERIC(18, 6)",
         "delivered_material": "VARCHAR(120)",
         "crew_quantity": "NUMERIC(18, 6)",
@@ -602,7 +616,7 @@ def warehouse_movements(
     if region:
         query = query.where(WarehouseMovement.region == region)
     if user.role == "warehouse":
-        query = query.where(WarehouseMovement.kind == "received", WarehouseMovement.actor_id == user.id)
+        query = query.where(((WarehouseMovement.kind == "received") & (WarehouseMovement.actor_id == user.id)) | (WarehouseMovement.kind == "returned"))
     elif kind:
         query = query.where(WarehouseMovement.kind == kind)
     if before_id:
@@ -710,7 +724,7 @@ def list_receipt_disputes(
     if review_state == "approved":
         query = query.where(WarehouseMovement.kind == "returned", WarehouseMovement.status == "approved")
     else:
-        query = query.where(WarehouseMovement.status.in_(("disputed", "return_pending")))
+        return []
     if project_code:
         query = query.where(WarehouseMovement.project_code == project_code)
     return db.scalars(query.order_by(WarehouseMovement.id.desc()).limit(200)).all()
@@ -718,7 +732,7 @@ def list_receipt_disputes(
 
 class ReceiptDecision(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
-    action: Literal["accept", "dispute", "finalize"]
+    action: Literal["accept", "dispute", "finalize", "warehouse_approve"]
     quantity: Decimal | None = Field(default=None, ge=0, max_digits=15, decimal_places=6)
     material: str | None = Field(default=None, min_length=1, max_length=120)
     note: str | None = Field(default=None, max_length=500)
@@ -726,17 +740,17 @@ class ReceiptDecision(BaseModel):
 
 @app.post("/api/warehouse/receipts/{receipt_id}/decision", response_model=MovementOutput)
 def decide_receipt(receipt_id: int, decision: ReceiptDecision, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    office = decision.action == "finalize"
-    allowed = ("admin", "technical") if office else ("admin", "operator", "manager", "supervisor")
+    if decision.action == "finalize":
+        raise HTTPException(403, "تأیید اقلام برگشتی و مغایرت در اختیار انباردار است")
+    warehouse = decision.action == "warehouse_approve"
+    allowed = ("admin", "warehouse") if warehouse else ("admin", "operator", "manager", "supervisor")
     if user.role not in allowed:
         raise HTTPException(403, "دسترسی بررسی این رسید را ندارید")
     receipt = db.get(WarehouseMovement, receipt_id)
-    if receipt is None or (receipt.kind != "received" and not (office and receipt.kind == "returned")):
+    if receipt is None or (receipt.kind != "received" and not (warehouse and receipt.kind == "returned")):
         raise HTTPException(404, "رسید پیدا نشد")
-    if office:
-        expected = "return_pending" if receipt.kind == "returned" else receipt.status
-        if receipt.kind == "received" and expected != "disputed":
-            raise HTTPException(409, "این رسید قبلاً بررسی شده است")
+    if warehouse:
+        expected = "return_pending" if receipt.kind == "returned" else "disputed"
     else:
         expected = "pending"
     if receipt.status != expected:
@@ -745,13 +759,18 @@ def decide_receipt(receipt_id: int, decision: ReceiptDecision, user: User = Depe
         if not decision.note or decision.quantity is None:
             raise HTTPException(422, "مقدار واقعی و شرح مغایرت را وارد کنید")
         changes = dict(status="disputed", crew_quantity=decision.quantity, discrepancy_note=decision.note, crew_actor_id=user.id)
-    elif office:
-        if decision.quantity is None or not decision.note:
-            raise HTTPException(422, "مقدار نهایی و شرح اصلاح دفتر فنی را وارد کنید")
-        quantity = decision.quantity if receipt.kind == "returned" else receipt.quantity
+    elif warehouse:
+        quantity = receipt.crew_quantity if receipt.kind == "received" else decision.quantity
+        if quantity is None:
+            quantity = receipt.quantity
         changes = dict(status="approved", quantity=quantity, review_note=decision.note, reviewer_id=user.id)
     else:
         changes = dict(status="approved", crew_quantity=receipt.quantity, crew_actor_id=user.id)
+    work = None
+    if warehouse and receipt.work_report_id:
+        work = db.scalar(select(CrewWorkReport).where(
+            CrewWorkReport.request_id == receipt.work_report_id
+        ).with_for_update())
     claimed = db.scalar(update(WarehouseMovement).where(
         WarehouseMovement.id == receipt_id, WarehouseMovement.status == expected
     ).values(**changes).returning(WarehouseMovement.id))
@@ -760,8 +779,138 @@ def decide_receipt(receipt_id: int, decision: ReceiptDecision, user: User = Depe
     db.refresh(receipt)
     if receipt.status == "approved":
         receipt.balance = update_warehouse_balance(db, receipt, -receipt.quantity if receipt.kind == "returned" else receipt.quantity)
+    if work is not None:
+        remaining = db.scalar(select(func.count()).select_from(WarehouseMovement).where(
+            WarehouseMovement.work_report_id == work.request_id, WarehouseMovement.status == "return_pending"
+        ))
+        if not remaining:
+            work.status = "technical_pending"
     db.commit()
     return receipt
+
+
+class WorkItemQuantity(BaseModel):
+    material: str = Field(min_length=1, max_length=120)
+    quantity: Decimal = Field(gt=0, max_digits=15, decimal_places=6)
+
+
+class WorkReportInput(BaseModel):
+    request_id: str = Field(min_length=1, max_length=80)
+    crew_type: Literal["manual", "axial"]
+    destination: str = Field(min_length=1, max_length=120)
+    report: dict
+    consumption: list[WorkItemQuantity] = Field(max_length=100)
+
+
+class WorkReturnsInput(BaseModel):
+    returns: list[WorkItemQuantity] = Field(max_length=100)
+
+
+def work_response(db: Session, work: CrewWorkReport) -> dict:
+    returns = db.scalars(select(WarehouseMovement).where(
+        WarehouseMovement.work_report_id == work.request_id, WarehouseMovement.kind == "returned"
+    ).order_by(WarehouseMovement.id)).all()
+    return {
+        "request_id": work.request_id, "crew_type": work.crew_type, "destination": work.destination,
+        "report": work.report, "stock": work.stock, "status": work.status,
+        "returns": [MovementOutput.model_validate(row).model_dump(mode="json") for row in returns],
+    }
+
+
+@app.post("/api/warehouse/work-reports", status_code=201)
+def create_work_report(payload: WorkReportInput, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    if user.role not in ("admin", "operator", "manager", "supervisor"):
+        raise HTTPException(403, "دسترسی ثبت گزارش ندارید")
+    existing = db.get(CrewWorkReport, payload.request_id)
+    if existing is not None:
+        if existing.actor_id != user.id:
+            raise HTTPException(409, "شناسه گزارش تکراری است")
+        return work_response(db, existing)
+    lines = payload.report.get("operations" if payload.crew_type == "manual" else "items")
+    if not isinstance(lines, list) or not lines:
+        raise HTTPException(422, "حداقل یک ردیف عملیات ثبت کنید")
+    names = {item.material for item in payload.consumption}
+    if len(names) != len(payload.consumption):
+        raise HTTPException(422, "مصرف هر قلم را در یک ردیف ثبت کنید")
+    report = dict(payload.report)
+    source = "crew" if payload.crew_type == "manual" else "device_name"
+    report[source] = payload.destination
+    report["owner_user_id"] = user.id
+    report["work_flow"] = payload.request_id
+    report["project_code"] = region_project(db, str(report.get("region") or ""), str(report.get("project_code") or ""))
+    work = CrewWorkReport(request_id=payload.request_id, crew_type=payload.crew_type,
+                         destination=payload.destination, actor_id=user.id, report=report, stock=[])
+    db.add(work)
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        existing = db.get(CrewWorkReport, payload.request_id)
+        if existing is not None and existing.actor_id == user.id:
+            return work_response(db, existing)
+        raise HTTPException(409, "شناسه گزارش تکراری است") from None
+    stock = []
+    for index, item in enumerate(sorted(payload.consumption, key=lambda row: row.material)):
+        material = db.get(WarehouseMaterial, item.material)
+        if material is None:
+            raise HTTPException(422, "قلم مصرفی در انبار تعریف نشده است")
+        movement = WarehouseMovement(request_id=f"{payload.request_id[:64]}/use/{index}", work_report_id=work.request_id,
+            crew_type=work.crew_type, destination=work.destination, actor_id=user.id, kind="consumed",
+            project_code=report["project_code"], material=item.material, quantity=item.quantity, balance=Decimal(0))
+        movement.balance = update_warehouse_balance(db, movement, -item.quantity)
+        db.add(movement)
+        stock.append({"material":item.material, "unit":material.unit, "category":material.category,
+                      "opening":str(movement.balance+item.quantity), "consumed":str(item.quantity), "balance":str(movement.balance)})
+    work.stock = stock
+    db.commit()
+    return work_response(db, work)
+
+
+@app.get("/api/warehouse/work-reports")
+def list_work_reports(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    query = select(CrewWorkReport)
+    if user.role == "technical":
+        query = query.where(CrewWorkReport.status.in_(("technical_pending", "approved")))
+    elif user.role != "admin":
+        query = query.where(CrewWorkReport.actor_id == user.id)
+    return [work_response(db, row) for row in db.scalars(query.order_by(CrewWorkReport.created_at.desc()).limit(200))]
+
+
+@app.post("/api/warehouse/work-reports/{request_id}/returns")
+def submit_work_returns(request_id: str, payload: WorkReturnsInput, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    work = db.get(CrewWorkReport, request_id)
+    if work is None or (work.actor_id != user.id and user.role != "admin"):
+        raise HTTPException(404, "گزارش پیدا نشد")
+    status = "return_pending" if payload.returns else "technical_pending"
+    claimed = db.scalar(update(CrewWorkReport).where(CrewWorkReport.request_id == request_id,
+        CrewWorkReport.status == "awaiting_return").values(status=status).returning(CrewWorkReport.request_id))
+    if claimed is None:
+        raise HTTPException(409, "برگه برگشتی قبلاً ثبت شده است")
+    if len({item.material for item in payload.returns}) != len(payload.returns):
+        raise HTTPException(422, "برگشتی هر قلم را در یک ردیف ثبت کنید")
+    for index, item in enumerate(payload.returns):
+        movement = WarehouseMovement(request_id=f"{request_id[:64]}/return/{index}",work_report_id=request_id,
+            crew_type=work.crew_type,destination=work.destination,actor_id=user.id,kind="returned",
+            project_code=work.report.get("project_code") or "",material=item.material,quantity=item.quantity,
+            delivered_quantity=item.quantity,balance=Decimal(0),status="return_pending")
+        available = db.get(WarehouseBalance, warehouse_balance_key(movement))
+        if available is None or available.quantity < item.quantity:
+            raise HTTPException(409, f"موجودی {item.material} برای ثبت این برگشتی کافی نیست")
+        db.add(movement)
+    db.commit()
+    return work_response(db,work)
+
+
+@app.post("/api/warehouse/work-reports/{request_id}/approve")
+def approve_work_report(request_id: str, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    if user.role not in ("admin", "technical"):
+        raise HTTPException(403, "تأیید گزارش در اختیار دفتر فنی است")
+    claimed = db.scalar(update(CrewWorkReport).where(CrewWorkReport.request_id == request_id,
+        CrewWorkReport.status == "technical_pending").values(status="approved").returning(CrewWorkReport.request_id))
+    if claimed is None:
+        raise HTTPException(409, "گزارش هنوز آمادهٔ تأیید نیست یا قبلاً تأیید شده است")
+    db.commit()
+    return work_response(db,db.get(CrewWorkReport,request_id))
 
 
 @app.get("/api/inventory/current")
