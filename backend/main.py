@@ -123,6 +123,7 @@ class WarehouseMaterial(Base):
     unit: Mapped[str] = mapped_column(String(32))
     catalog_quantity: Mapped[Decimal | None] = mapped_column(Numeric(18, 6), nullable=True)
     unit_weight_kg: Mapped[Decimal | None] = mapped_column(Numeric(18, 6), nullable=True)
+    packages: Mapped[list | None] = mapped_column(JSON, nullable=True)
     category: Mapped[str] = mapped_column(String(10), default="other")
 
 
@@ -139,6 +140,8 @@ class WarehouseMovement(Base):
     work_report_id: Mapped[str | None] = mapped_column(String(80), nullable=True)
     counted_balance: Mapped[Decimal | None] = mapped_column(Numeric(18, 6), nullable=True)
     material: Mapped[str] = mapped_column(ForeignKey("warehouse_materials.name"))
+    packaging_type: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    package_balance: Mapped[Decimal | None] = mapped_column(Numeric(18, 6), nullable=True)
     unit_weight_kg: Mapped[Decimal | None] = mapped_column(Numeric(18, 6), nullable=True)
     delivered_unit_weight_kg: Mapped[Decimal | None] = mapped_column(Numeric(18, 6), nullable=True)
     crew_unit_weight_kg: Mapped[Decimal | None] = mapped_column(Numeric(18, 6), nullable=True)
@@ -167,6 +170,8 @@ class WarehouseBalance(Base):
 Base.metadata.create_all(bind=engine)
 with engine.begin() as connection:
     material_columns = {column["name"] for column in inspect(connection).get_columns("warehouse_materials")}
+    if "packages" not in material_columns:
+        connection.execute(text("ALTER TABLE warehouse_materials ADD COLUMN packages JSON"))
     for name in ("catalog_quantity", "unit_weight_kg"):
         if name not in material_columns:
             connection.execute(text(f"ALTER TABLE warehouse_materials ADD COLUMN {name} NUMERIC(18, 6)"))
@@ -177,6 +182,8 @@ with engine.begin() as connection:
         "counted_balance": "NUMERIC(18, 6)",
         "work_report_id": "VARCHAR(80)",
         "delivered_quantity": "NUMERIC(18, 6)",
+        "packaging_type": "VARCHAR(60)",
+        "package_balance": "NUMERIC(18, 6)",
         "unit_weight_kg": "NUMERIC(18, 6)",
         "delivered_unit_weight_kg": "NUMERIC(18, 6)",
         "crew_unit_weight_kg": "NUMERIC(18, 6)",
@@ -516,10 +523,29 @@ class MaterialMeasures(BaseModel):
     unit_weight_kg: Decimal | None = Field(default=None, gt=0, max_digits=15, decimal_places=6)
 
 
+class PackageDefinition(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    name: str = Field(min_length=1, max_length=60)
+    unit_weight_kg: Decimal = Field(gt=0, max_digits=15, decimal_places=6)
+
+
+class MaterialPackagesUpdate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    name: str = Field(min_length=1, max_length=120)
+    packages: list[PackageDefinition] = Field(max_length=100)
+
+
+def package_definitions(packages: list[PackageDefinition]) -> list[dict]:
+    if len(packages) != len({(p.name, p.unit_weight_kg) for p in packages}):
+        raise HTTPException(422, "بسته‌بندی تکراری است")
+    return [p.model_dump(mode="json") for p in packages]
+
+
 class MaterialInput(MaterialMeasures):
     model_config = ConfigDict(str_strip_whitespace=True, from_attributes=True)
     name: str = Field(min_length=1, max_length=120)
     unit: str = Field(min_length=1, max_length=32)
+    packages: list[PackageDefinition] | None = Field(default=None, max_length=100)
     category: Literal["cold", "hot", "dual", "equipment", "other"] = "other"
 
 
@@ -532,6 +558,7 @@ class MovementInput(BaseModel):
     project_code: str = Field(default="", max_length=120)
     region: str | None = Field(default=None, min_length=1, max_length=120)
     counted_balance: Decimal | None = Field(default=None, ge=0, max_digits=15, decimal_places=6)
+    packaging_type: str | None = Field(default=None, min_length=1, max_length=60)
     unit_weight_kg: Decimal | None = Field(default=None, gt=0, max_digits=15, decimal_places=6)
     material: str = Field(min_length=1, max_length=120)
     quantity: Decimal = Field(ge=0, max_digits=15, decimal_places=6)
@@ -554,6 +581,8 @@ class MovementOutput(BaseModel):
     project_code: str
     material: str
     counted_balance: Decimal | None
+    packaging_type: str | None = None
+    package_balance: Decimal | None
     unit_weight_kg: Decimal | None
     delivered_unit_weight_kg: Decimal | None
     crew_unit_weight_kg: Decimal | None
@@ -607,7 +636,7 @@ def warehouse_materials(_: User = Depends(get_current_user), db: Session = Depen
 def add_warehouse_material(payload: MaterialInput, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     if user.role not in ("admin", "warehouse"):
         raise HTTPException(403, "تعریف قلم در اختیار انباردار و مدیر است")
-    item = WarehouseMaterial(**payload.model_dump())
+    item = WarehouseMaterial(**payload.model_dump(exclude={"packages"}), packages=package_definitions(payload.packages or []))
     db.add(item)
     try:
         db.commit()
@@ -631,6 +660,18 @@ def update_material_measures(payload: MaterialMeasuresUpdate, user: User = Depen
         raise HTTPException(404, "قلم پیدا نشد")
     item.catalog_quantity = payload.catalog_quantity
     item.unit_weight_kg = payload.unit_weight_kg
+    db.commit()
+    return item
+
+
+@app.post("/api/warehouse/materials/packages", response_model=MaterialInput)
+def set_material_packages(payload: MaterialPackagesUpdate, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    if user.role not in ("admin", "warehouse"):
+        raise HTTPException(403, "تعریف بسته‌بندی در اختیار انباردار و مدیر است")
+    item = db.get(WarehouseMaterial, payload.name)
+    if item is None:
+        raise HTTPException(404, "قلم پیدا نشد")
+    item.packages = package_definitions(payload.packages)
     db.commit()
     return item
 
@@ -677,7 +718,17 @@ def warehouse_balances(
     )
     query = query.where(WarehouseBalance.project_code == "")
     rows = db.scalars(query.order_by(WarehouseBalance.material)).all()
-    return [{"material": r.material, "balance": str(r.quantity)} for r in rows]
+    result = []
+    for row in rows:
+        key = warehouse_balance_key(row)
+        counts = package_counts(db, key, row.quantity)
+        packages = [{"packaging_type": pack, "unit_weight_kg": str(weight) if weight is not None else None,
+                     "balance": str(quantity), "total_weight_kg": str(quantity * weight) if weight is not None else None}
+                    for (pack, weight), quantity in counts.items() if quantity > 0]
+        known = all(p["total_weight_kg"] is not None for p in packages)
+        result.append({"material": row.material, "balance": str(row.quantity), "packages": packages,
+                       "total_weight_kg": str(sum((Decimal(p["total_weight_kg"]) for p in packages), Decimal(0))) if known else None})
+    return result
 
 
 def matches_warehouse_input(existing: WarehouseMovement, data: dict) -> bool:
@@ -725,6 +776,7 @@ def add_warehouse_movement(payload: MovementInput, user: User = Depends(get_curr
         available = db.get(WarehouseBalance, warehouse_balance_key(movement))
         if available is None or available.quantity < payload.quantity:
             raise HTTPException(409, "مقدار برگشتی از موجودی اکیپ بیشتر است")
+        check_package_stock(db, movement, payload.quantity, available.quantity)
         movement.status = "return_pending"
         movement.delivered_quantity = payload.quantity
     else:
@@ -738,10 +790,72 @@ def warehouse_balance_key(movement: WarehouseMovement) -> dict:
     return {**key, "project_code": ""}
 
 
+def material_package_key(package: str | None, weight: Decimal | None, material: WarehouseMaterial | None):
+    if weight is None:
+        return None, None
+    return package or (material.unit if material else None), weight
+
+
+def package_counts(db: Session, key: dict, quantity: Decimal, exclude_id: int | None = None) -> dict:
+    material = db.get(WarehouseMaterial, key["material"])
+    query = select(WarehouseMovement).where(
+        WarehouseMovement.crew_type == key["crew_type"],
+        WarehouseMovement.destination == key["destination"],
+        WarehouseMovement.material == key["material"],
+        WarehouseMovement.status.in_(("approved", "posted")),
+    )
+    if exclude_id is not None:
+        query = query.where(WarehouseMovement.id != exclude_id)
+    counts = {(None, None): Decimal(0)}
+    for row in db.scalars(query.order_by(WarehouseMovement.id)):
+        pack = material_package_key(row.packaging_type, row.unit_weight_kg, material)
+        if row.kind == "received":
+            counts[pack] = counts.get(pack, Decimal(0)) + row.quantity
+        else:
+            remaining = row.quantity
+            candidates = [pack] if row.unit_weight_kg is not None else list(counts)
+            # Old quantity-only records did not identify a package.
+            for candidate in candidates:
+                used = min(remaining, max(counts.get(candidate, Decimal(0)), Decimal(0)))
+                counts[candidate] = counts.get(candidate, Decimal(0)) - used
+                remaining -= used
+            if remaining:
+                counts[(None, None)] -= remaining
+    counts[(None, None)] += quantity - sum(counts.values(), Decimal(0))
+    deficit = max(-counts[(None, None)], Decimal(0))
+    counts[(None, None)] += deficit
+    for pack in counts:
+        if not deficit:
+            break
+        used = min(deficit, counts[pack])
+        counts[pack] -= used
+        deficit -= used
+    return counts
+
+
+def check_package_stock(db: Session, movement: WarehouseMovement, amount: Decimal, available: Decimal):
+    key = warehouse_balance_key(movement)
+    counts = package_counts(db, key, available, movement.id)
+    material = db.get(WarehouseMaterial, movement.material)
+    pack = material_package_key(movement.packaging_type, movement.unit_weight_kg, material)
+    if counts.get(pack, Decimal(0)) < amount:
+        raise HTTPException(409, f"موجودی بسته‌بندی انتخاب‌شده برای {movement.material} کافی نیست")
+    if movement.unit_weight_kg is not None:
+        movement.packaging_type, movement.unit_weight_kg = pack
+    return counts.get(pack, Decimal(0))
+
+
 def update_warehouse_balance(db: Session, movement: WarehouseMovement, delta: Decimal, counted_balance: Decimal | None = None) -> Decimal:
     key = warehouse_balance_key(movement)
     insert = sqlite_insert if db.bind.dialect.name == "sqlite" else postgres_insert
     db.execute(insert(WarehouseBalance).values(**key, quantity=0).on_conflict_do_nothing(index_elements=list(key)))
+    if delta < 0 or movement.kind == "returned":
+        # Serialize mutations of an item's stock before reading its package ledger.
+        available = db.scalar(update(WarehouseBalance).filter_by(**key)
+                              .values(quantity=WarehouseBalance.quantity).returning(WarehouseBalance.quantity))
+        db.flush()
+        opening = check_package_stock(db, movement, -delta, available)
+        movement.package_balance = opening + delta
     new_quantity = func.round(WarehouseBalance.quantity + delta, 6)
     statement = update(WarehouseBalance).filter_by(**key).where(new_quantity >= 0)
     if counted_balance is not None:
@@ -824,6 +938,7 @@ def decide_receipt(receipt_id: int, decision: ReceiptDecision, user: User = Depe
 
 class WorkItemQuantity(BaseModel):
     material: str = Field(min_length=1, max_length=120)
+    packaging_type: str | None = Field(default=None, min_length=1, max_length=60)
     unit_weight_kg: Decimal | None = Field(default=None, gt=0, max_digits=15, decimal_places=6)
     quantity: Decimal = Field(gt=0, max_digits=15, decimal_places=6)
 
@@ -876,9 +991,9 @@ def create_work_report(payload: WorkReportInput, user: User = Depends(get_curren
     lines = payload.report.get("operations" if payload.crew_type == "manual" else "items")
     if not isinstance(lines, list) or not lines:
         raise HTTPException(422, "حداقل یک ردیف عملیات ثبت کنید")
-    names = {item.material for item in payload.consumption}
+    names = {(item.material, item.packaging_type, item.unit_weight_kg) for item in payload.consumption}
     if len(names) != len(payload.consumption):
-        raise HTTPException(422, "مصرف هر قلم را در یک ردیف ثبت کنید")
+        raise HTTPException(422, "مصرف هر بسته‌بندی را در یک ردیف ثبت کنید")
     report = dict(payload.report)
     source = "crew" if payload.crew_type == "manual" else "device_name"
     report[source] = payload.destination
@@ -903,12 +1018,14 @@ def create_work_report(payload: WorkReportInput, user: User = Depends(get_curren
             raise HTTPException(422, "قلم مصرفی در انبار تعریف نشده است")
         movement = WarehouseMovement(request_id=f"{payload.request_id[:64]}/use/{index}", work_report_id=work.request_id,
             crew_type=work.crew_type, destination=work.destination, actor_id=user.id, kind="consumed",
-            project_code=report["project_code"], material=item.material, quantity=item.quantity, balance=Decimal(0))
+            project_code=report["project_code"], material=item.material, packaging_type=item.packaging_type,
+            unit_weight_kg=item.unit_weight_kg, quantity=item.quantity, balance=Decimal(0))
         movement.balance = update_warehouse_balance(db, movement, -item.quantity)
         db.add(movement)
         stock.append({"material":item.material, "unit":material.unit, "category":material.category,
-                      "opening":str(movement.balance+item.quantity), "consumed":str(item.quantity), "balance":str(movement.balance),
-                      "unit_weight_kg":str(material.unit_weight_kg) if material.unit_weight_kg is not None else None})
+                      "packaging_type":movement.packaging_type, "opening":str(movement.package_balance+item.quantity),
+                      "consumed":str(item.quantity), "balance":str(movement.package_balance),
+                      "unit_weight_kg":str(movement.unit_weight_kg) if movement.unit_weight_kg is not None else None})
     work.stock = stock
     db.commit()
     return work_response(db, work)
@@ -933,17 +1050,18 @@ def submit_work_returns(request_id: str, payload: WorkReturnsInput, user: User =
         CrewWorkReport.status == "awaiting_return").values(status="technical_pending").returning(CrewWorkReport.request_id))
     if claimed is None:
         raise HTTPException(409, "برگه برگشتی قبلاً ثبت شده است")
-    if len({item.material for item in payload.returns}) != len(payload.returns):
-        raise HTTPException(422, "برگشتی هر قلم را در یک ردیف ثبت کنید")
+    if len({(item.material, item.packaging_type, item.unit_weight_kg) for item in payload.returns}) != len(payload.returns):
+        raise HTTPException(422, "برگشتی هر بسته‌بندی را در یک ردیف ثبت کنید")
     for index, item in enumerate(payload.returns):
         movement = WarehouseMovement(request_id=f"{request_id[:64]}/return/{index}",work_report_id=request_id,
             crew_type=work.crew_type,destination=work.destination,actor_id=user.id,kind="returned",
             project_code=work.report.get("project_code") or "",material=item.material,quantity=item.quantity,
-            delivered_quantity=item.quantity,unit_weight_kg=item.unit_weight_kg,
+            delivered_quantity=item.quantity,packaging_type=item.packaging_type,unit_weight_kg=item.unit_weight_kg,
             delivered_unit_weight_kg=item.unit_weight_kg,balance=Decimal(0),status="return_pending")
         available = db.get(WarehouseBalance, warehouse_balance_key(movement))
         if available is None or available.quantity < item.quantity:
             raise HTTPException(409, f"موجودی {item.material} برای ثبت این برگشتی کافی نیست")
+        check_package_stock(db, movement, item.quantity, available.quantity)
         db.add(movement)
     db.commit()
     return work_response(db,work)
