@@ -121,6 +121,8 @@ class WarehouseMaterial(Base):
     __tablename__ = "warehouse_materials"
     name: Mapped[str] = mapped_column(String(120), primary_key=True)
     unit: Mapped[str] = mapped_column(String(32))
+    catalog_quantity: Mapped[Decimal | None] = mapped_column(Numeric(18, 6), nullable=True)
+    unit_weight_kg: Mapped[Decimal | None] = mapped_column(Numeric(18, 6), nullable=True)
     category: Mapped[str] = mapped_column(String(10), default="other")
 
 
@@ -161,6 +163,10 @@ class WarehouseBalance(Base):
 
 Base.metadata.create_all(bind=engine)
 with engine.begin() as connection:
+    material_columns = {column["name"] for column in inspect(connection).get_columns("warehouse_materials")}
+    for name in ("catalog_quantity", "unit_weight_kg"):
+        if name not in material_columns:
+            connection.execute(text(f"ALTER TABLE warehouse_materials ADD COLUMN {name} NUMERIC(18, 6)"))
     movement_columns = {column["name"] for column in inspect(connection).get_columns("warehouse_movements")}
     for name, definition in {
         "status": "VARCHAR(20) NOT NULL DEFAULT 'posted'",
@@ -499,8 +505,13 @@ def deactivate_operator(user_id: int, _: User = Depends(require_admin), db: Sess
     return user
 
 
-class MaterialInput(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True)
+class MaterialMeasures(BaseModel):
+    catalog_quantity: Decimal | None = Field(default=None, ge=0, max_digits=15, decimal_places=6)
+    unit_weight_kg: Decimal | None = Field(default=None, gt=0, max_digits=15, decimal_places=6)
+
+
+class MaterialInput(MaterialMeasures):
+    model_config = ConfigDict(str_strip_whitespace=True, from_attributes=True)
     name: str = Field(min_length=1, max_length=120)
     unit: str = Field(min_length=1, max_length=32)
     category: Literal["cold", "hot", "dual", "equipment", "other"] = "other"
@@ -593,6 +604,24 @@ def add_warehouse_material(payload: MaterialInput, user: User = Depends(get_curr
     except IntegrityError:
         db.rollback()
         raise HTTPException(409, "این قلم قبلاً تعریف شده است") from None
+    return item
+
+
+class MaterialMeasuresUpdate(MaterialMeasures):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    name: str = Field(min_length=1, max_length=120)
+
+
+@app.post("/api/warehouse/materials/measures", response_model=MaterialInput)
+def update_material_measures(payload: MaterialMeasuresUpdate, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    if user.role not in ("admin", "warehouse"):
+        raise HTTPException(403, "ویرایش قلم در اختیار انباردار و مدیر است")
+    item = db.get(WarehouseMaterial, payload.name)
+    if item is None:
+        raise HTTPException(404, "قلم پیدا نشد")
+    item.catalog_quantity = payload.catalog_quantity
+    item.unit_weight_kg = payload.unit_weight_kg
+    db.commit()
     return item
 
 
@@ -795,10 +824,21 @@ def work_response(db: Session, work: CrewWorkReport) -> dict:
     returns = db.scalars(select(WarehouseMovement).where(
         WarehouseMovement.work_report_id == work.request_id, WarehouseMovement.kind == "returned"
     ).order_by(WarehouseMovement.id)).all()
+    material_names = {row.material for row in returns}
+    materials = {row.name: row for row in db.scalars(select(WarehouseMaterial).where(
+        WarehouseMaterial.name.in_(material_names)
+    ))} if material_names else {}
+    return_rows = []
+    for row in returns:
+        item = materials.get(row.material)
+        record = MovementOutput.model_validate(row).model_dump(mode="json")
+        if item:
+            record.update(unit=item.unit, unit_weight_kg=str(item.unit_weight_kg) if item.unit_weight_kg is not None else None)
+        return_rows.append(record)
     return {
         "request_id": work.request_id, "crew_type": work.crew_type, "destination": work.destination,
         "report": work.report, "stock": work.stock, "status": work.status,
-        "returns": [MovementOutput.model_validate(row).model_dump(mode="json") for row in returns],
+        "returns": return_rows,
     }
 
 
@@ -845,7 +885,8 @@ def create_work_report(payload: WorkReportInput, user: User = Depends(get_curren
         movement.balance = update_warehouse_balance(db, movement, -item.quantity)
         db.add(movement)
         stock.append({"material":item.material, "unit":material.unit, "category":material.category,
-                      "opening":str(movement.balance+item.quantity), "consumed":str(item.quantity), "balance":str(movement.balance)})
+                      "opening":str(movement.balance+item.quantity), "consumed":str(item.quantity), "balance":str(movement.balance),
+                      "unit_weight_kg":str(material.unit_weight_kg) if material.unit_weight_kg is not None else None})
     work.stock = stock
     db.commit()
     return work_response(db, work)
