@@ -1,3 +1,4 @@
-// Set this to the deployed HTTPS API address after the server is secured and deployed.
-// Example: window.ROADMARKING_API_URL = "https://your-api.example.com";
-window.ROADMARKING_API_URL = "";
+// Android uses the existing HTTPS endpoint. The web app uses its own origin.
+window.ROADMARKING_API_URL = window.Capacitor?.isNativePlatform?.()
+  ? "https://87.107.190.44"
+  : "";
