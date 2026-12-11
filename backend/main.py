@@ -139,6 +139,9 @@ class WarehouseMovement(Base):
     work_report_id: Mapped[str | None] = mapped_column(String(80), nullable=True)
     counted_balance: Mapped[Decimal | None] = mapped_column(Numeric(18, 6), nullable=True)
     material: Mapped[str] = mapped_column(ForeignKey("warehouse_materials.name"))
+    unit_weight_kg: Mapped[Decimal | None] = mapped_column(Numeric(18, 6), nullable=True)
+    delivered_unit_weight_kg: Mapped[Decimal | None] = mapped_column(Numeric(18, 6), nullable=True)
+    crew_unit_weight_kg: Mapped[Decimal | None] = mapped_column(Numeric(18, 6), nullable=True)
     quantity: Mapped[Decimal] = mapped_column(Numeric(18, 6))
     balance: Mapped[Decimal] = mapped_column(Numeric(18, 6))
     status: Mapped[str] = mapped_column(String(20), default="posted")
@@ -174,6 +177,9 @@ with engine.begin() as connection:
         "counted_balance": "NUMERIC(18, 6)",
         "work_report_id": "VARCHAR(80)",
         "delivered_quantity": "NUMERIC(18, 6)",
+        "unit_weight_kg": "NUMERIC(18, 6)",
+        "delivered_unit_weight_kg": "NUMERIC(18, 6)",
+        "crew_unit_weight_kg": "NUMERIC(18, 6)",
         "delivered_material": "VARCHAR(120)",
         "crew_quantity": "NUMERIC(18, 6)",
         "discrepancy_note": "VARCHAR(500)",
@@ -526,6 +532,7 @@ class MovementInput(BaseModel):
     project_code: str = Field(default="", max_length=120)
     region: str | None = Field(default=None, min_length=1, max_length=120)
     counted_balance: Decimal | None = Field(default=None, ge=0, max_digits=15, decimal_places=6)
+    unit_weight_kg: Decimal | None = Field(default=None, gt=0, max_digits=15, decimal_places=6)
     material: str = Field(min_length=1, max_length=120)
     quantity: Decimal = Field(ge=0, max_digits=15, decimal_places=6)
 
@@ -547,6 +554,9 @@ class MovementOutput(BaseModel):
     project_code: str
     material: str
     counted_balance: Decimal | None
+    unit_weight_kg: Decimal | None
+    delivered_unit_weight_kg: Decimal | None
+    crew_unit_weight_kg: Decimal | None
     quantity: Decimal
     status: str
     delivered_quantity: Decimal | None
@@ -674,6 +684,7 @@ def matches_warehouse_input(existing: WarehouseMovement, data: dict) -> bool:
     original = {
         "quantity": existing.delivered_quantity if existing.delivered_quantity is not None else existing.quantity,
         "material": existing.delivered_material or existing.material,
+        "unit_weight_kg": existing.delivered_unit_weight_kg if existing.delivered_quantity is not None else existing.unit_weight_kg,
     }
     return all((original[key] if key in original else getattr(existing, key)) == value
                for key, value in data.items() if not (key == "project_code" and data["region"]))
@@ -704,6 +715,8 @@ def add_warehouse_movement(payload: MovementInput, user: User = Depends(get_curr
             return existing
         raise HTTPException(409, "شناسه ثبت تکراری است") from None
 
+    if payload.kind in ("received", "returned"):
+        movement.delivered_unit_weight_kg = payload.unit_weight_kg
     if payload.kind == "received":
         movement.delivered_quantity = payload.quantity
         movement.delivered_material = payload.material
@@ -764,6 +777,7 @@ class ReceiptDecision(BaseModel):
     action: Literal["accept", "dispute", "finalize", "warehouse_approve"]
     quantity: Decimal | None = Field(default=None, ge=0, max_digits=15, decimal_places=6)
     material: str | None = Field(default=None, min_length=1, max_length=120)
+    unit_weight_kg: Decimal | None = Field(default=None, gt=0, max_digits=15, decimal_places=6)
     note: str | None = Field(default=None, max_length=500)
 
 
@@ -783,14 +797,19 @@ def decide_receipt(receipt_id: int, decision: ReceiptDecision, user: User = Depe
     if decision.action == "dispute":
         if not decision.note or decision.quantity is None:
             raise HTTPException(422, "مقدار واقعی و شرح مغایرت را وارد کنید")
-        changes = dict(status="disputed", crew_quantity=decision.quantity, discrepancy_note=decision.note, crew_actor_id=user.id)
+        changes = dict(status="disputed", crew_quantity=decision.quantity, crew_unit_weight_kg=decision.unit_weight_kg, discrepancy_note=decision.note, crew_actor_id=user.id)
     elif warehouse or technical:
         quantity = decision.quantity if technical else receipt.crew_quantity
         if quantity is None:
             quantity = receipt.quantity
-        changes = dict(status="approved", quantity=quantity, review_note=decision.note, reviewer_id=user.id)
+        weight = decision.unit_weight_kg if technical else receipt.crew_unit_weight_kg
+        changes = dict(status="approved", quantity=quantity, review_note=decision.note, reviewer_id=user.id,
+                       unit_weight_kg=weight if weight is not None else receipt.unit_weight_kg)
     else:
-        changes = dict(status="approved", crew_quantity=receipt.quantity, crew_actor_id=user.id)
+        if decision.unit_weight_kg is not None and receipt.unit_weight_kg not in (None, decision.unit_weight_kg):
+            raise HTTPException(422, "اختلاف وزن واحد را به‌عنوان مغایرت ثبت کنید")
+        changes = dict(status="approved", crew_quantity=receipt.quantity, crew_actor_id=user.id,
+                       unit_weight_kg=decision.unit_weight_kg or receipt.unit_weight_kg)
     claimed = db.scalar(update(WarehouseMovement).where(
         WarehouseMovement.id == receipt_id, WarehouseMovement.status == expected
     ).values(**changes).returning(WarehouseMovement.id))
@@ -805,6 +824,7 @@ def decide_receipt(receipt_id: int, decision: ReceiptDecision, user: User = Depe
 
 class WorkItemQuantity(BaseModel):
     material: str = Field(min_length=1, max_length=120)
+    unit_weight_kg: Decimal | None = Field(default=None, gt=0, max_digits=15, decimal_places=6)
     quantity: Decimal = Field(gt=0, max_digits=15, decimal_places=6)
 
 
@@ -833,7 +853,9 @@ def work_response(db: Session, work: CrewWorkReport) -> dict:
         item = materials.get(row.material)
         record = MovementOutput.model_validate(row).model_dump(mode="json")
         if item:
-            record.update(unit=item.unit, unit_weight_kg=str(item.unit_weight_kg) if item.unit_weight_kg is not None else None)
+            record["unit"] = item.unit
+            if row.unit_weight_kg is None and item.unit_weight_kg is not None:
+                record["unit_weight_kg"] = str(item.unit_weight_kg)
         return_rows.append(record)
     return {
         "request_id": work.request_id, "crew_type": work.crew_type, "destination": work.destination,
@@ -917,7 +939,8 @@ def submit_work_returns(request_id: str, payload: WorkReturnsInput, user: User =
         movement = WarehouseMovement(request_id=f"{request_id[:64]}/return/{index}",work_report_id=request_id,
             crew_type=work.crew_type,destination=work.destination,actor_id=user.id,kind="returned",
             project_code=work.report.get("project_code") or "",material=item.material,quantity=item.quantity,
-            delivered_quantity=item.quantity,balance=Decimal(0),status="return_pending")
+            delivered_quantity=item.quantity,unit_weight_kg=item.unit_weight_kg,
+            delivered_unit_weight_kg=item.unit_weight_kg,balance=Decimal(0),status="return_pending")
         available = db.get(WarehouseBalance, warehouse_balance_key(movement))
         if available is None or available.quantity < item.quantity:
             raise HTTPException(409, f"موجودی {item.material} برای ثبت این برگشتی کافی نیست")

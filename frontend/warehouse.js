@@ -42,6 +42,16 @@ function weightOutput(input,getMaterial){
  refresh();
  return {output,refresh};
 }
+function movementWeight(row,item){
+ return {...item,unit_weight_kg:row.unit_weight_kg??item?.unit_weight_kg};
+}
+function transactionWeight(quantity,initial){
+ const input=mInput(Number(initial)||0,0.000001,0.000001);
+ input.max="999999999.999999";
+ const preview=weightOutput(quantity,()=>({unit_weight_kg:input.value}));
+ input.oninput=preview.refresh;
+ return {input,output:preview.output,refresh:preview.refresh};
+}
 const yesNo=value=>value?"بله":"خیر";
 
 async function warehouseRequest(path,params,payload){
@@ -99,16 +109,8 @@ async function addWarehouseMovement(payload){
  const balance=mRound(Number(previous?.balance||0)+delta);
  if(balance<0||payload.counted_balance!=null&&balance!==Number(payload.counted_balance))throw Error("موجودی کافی نیست یا تغییر کرده است. مانده را به‌روزرسانی کنید.");
  data.movements.push({...payload,balance:pending?0:balance,status:payload.kind==="received"?"pending":pending?"return_pending":"posted",actor_id:currentUser().id,
-  delivered_quantity:payload.kind!=="consumed"?payload.quantity:null,delivered_material:payload.kind==="received"?payload.material:null,
+  delivered_quantity:payload.kind!=="consumed"?payload.quantity:null,delivered_unit_weight_kg:payload.unit_weight_kg??null,delivered_material:payload.kind==="received"?payload.material:null,
   created_at:new Date().toISOString(),id:(data.movements.at(-1)?.id||0)+1});
- localStorage.setItem(warehouseStorageKey,JSON.stringify(data));
-}
-
-async function updateWarehouseMeasures(payload){
- if(!LOCAL_DEMO)return warehouseRequest("materials/measures",null,payload);
- const data=readDemoWarehouse(),item=data.materials.find(candidate=>candidate.name===payload.name);
- if(!item)throw Error("قلم پیدا نشد.");
- Object.assign(item,payload);
  localStorage.setItem(warehouseStorageKey,JSON.stringify(data));
 }
 
@@ -148,14 +150,14 @@ function renderWarehouse(initial={}){
  const header=mEl("header","warehouse-header");
  header.append(mEl("h2",null,"انبار اکیپ‌ها"),title);
  panel.append(header,filters,nav,message);
- const balanceHeaders=["قلم","واحد","مانده",...weightHeaders];
- const movementHeaders=["تاریخ","منطقه","کد پروژه","قلم","واحد","نوع گردش","مقدار",...weightHeaders,"مانده شمارش‌شده","مانده","وزن مانده (کیلوگرم)","وضعیت","شرح مغایرت","نظر دفتر فنی"];
+ const balanceHeaders=["قلم","واحد","مانده"];
+ const movementHeaders=["تاریخ","منطقه","کد پروژه","قلم","واحد","نوع گردش","مقدار",...weightHeaders,"مانده شمارش‌شده","مانده","وضعیت","شرح مغایرت","نظر دفتر فنی"];
  let current,loadNumber=0,loadedMaterials=[];
  const scope=()=>({crew_type:type.value,destination:destination.value});
  const parameters=scope;
  const itemOf=name=>loadedMaterials.find(item=>item.name===name);
  const unitOf=name=>itemOf(name)?.unit||"";
- let updateCatalog=()=>{},updateDeliveryWeight=()=>{};
+
  function fillDestinations(){
   const names=type.value==="manual"?[...new Set([...manualCrews,...(payRead().extraCrews||[])])]:Array.from(document.getElementById("device-name").options,o=>o.value).filter(Boolean);
   destination.replaceChildren(new Option("انتخاب اکیپ یا ماشین",""),...names.map(name=>new Option(name,name)));
@@ -164,10 +166,8 @@ function renderWarehouse(initial={}){
   const selected=material.value;
   current=data;
   loadedMaterials=data.materials;
-  updateCatalog();
   material.replaceChildren(new Option("انتخاب قلم",""),...loadedMaterials.filter(item=>!group.value||warehouseGroup(item)===group.value).map(item=>new Option(item.name+" ("+item.unit+")",item.name)));
   material.value=Array.from(material.options).some(option=>option.value===selected)?selected:"";
-  updateDeliveryWeight();
   const filtered=filterWarehouseGroup(data,group.value);
   stockEntry.replaceChildren(renderStockEntries(filtered,scope()));
   if(!warehouseOnly)stockEntry.append(renderWorkReports(scope(),data,load));
@@ -178,8 +178,8 @@ function renderWarehouse(initial={}){
    history.replaceChildren(exportButton,log);
   }
  }
- const balanceRows=items=>items.map(r=>[r.material,unitOf(r.material),Number(r.balance),...weightCells(itemOf(r.material),r.balance)]);
- const movementRows=items=>items.map(r=>[isoToJalali(r.created_at.slice(0,10)),r.region||"—",projectCode(r),r.material,unitOf(r.material),r.counted_balance!=null?"ثبت مانده شمارش‌شده":warehouseKinds[r.kind],Number(r.quantity),...weightCells(itemOf(r.material),r.quantity),r.counted_balance==null?"—":Number(r.counted_balance),["pending","disputed","return_pending"].includes(r.status)?"—":Number(r.balance),["pending","disputed","return_pending"].includes(r.status)?"—":totalWeightKg(itemOf(r.material),r.balance)??"—",receiptStatus[r.status]||"ثبت شده",r.discrepancy_note,r.review_note]);
+ const balanceRows=items=>items.map(r=>[r.material,unitOf(r.material),Number(r.balance)]);
+ const movementRows=items=>items.map(r=>[isoToJalali(r.created_at.slice(0,10)),r.region||"—",projectCode(r),r.material,unitOf(r.material),r.counted_balance!=null?"ثبت مانده شمارش‌شده":warehouseKinds[r.kind],Number(r.quantity),...weightCells(movementWeight(r,itemOf(r.material)),r.quantity),r.counted_balance==null?"—":Number(r.counted_balance),["pending","disputed","return_pending"].includes(r.status)?"—":Number(r.balance),receiptStatus[r.status]||"ثبت شده",r.discrepancy_note,r.review_note]);
  async function load(){
   const request=++loadNumber;
   const params=parameters();
@@ -192,10 +192,6 @@ function renderWarehouse(initial={}){
   history.replaceChildren();
   if(!params.destination){
    message.textContent="برای دیدن موجودی، اکیپ یا ماشین را انتخاب کنید.";
-   if(canDeliver)try{
-    const materials=LOCAL_DEMO?readDemoWarehouse().materials:await warehouseRequest("materials");
-    if(request===loadNumber){loadedMaterials=materials;updateCatalog();}
-   }catch(error){if(request===loadNumber)message.textContent=error.message;}
    return;
   }
   message.textContent="در حال دریافت اطلاعات…";
@@ -227,55 +223,25 @@ function renderWarehouse(initial={}){
  }
 
  if(canDeliver){
-  const catalog=mEl("form","warehouse-filters"),name=mEl("input"),unit=mEl("input"),existing=mEl("select");
-  const count=mInput(0,0,0.000001),weight=mInput(0,0.000001,0.000001);
-  count.max=weight.max="999999999.999999";
+  const catalog=mEl("form","warehouse-filters"),name=mEl("input"),unit=mEl("input"),category=mEl("select");
   name.required=unit.required=true;
   name.maxLength=120;
   unit.maxLength=32;
-  const category=mEl("select");
   for(const [key,label] of Object.entries(warehouseGroups))category.add(new Option(label,key));
   category.value="other";
   const add=mEl("button","button secondary","ذخیره قلم");
-  const preview=weightOutput(count,()=>({unit:unit.value,unit_weight_kg:weight.value}));
-  weight.addEventListener("input",preview.refresh);
-  unit.addEventListener("input",preview.refresh);
-  function selectItem(){
-   const item=itemOf(existing.value);
-   name.value=item?.name||"";
-   unit.value=item?.unit||"";
-   category.value=item?.category||"other";
-   name.readOnly=unit.readOnly=category.disabled=!!item;
-   count.value=item?.catalog_quantity??"";
-   weight.value=item?.unit_weight_kg??"";
-   preview.refresh();
-  }
-  updateCatalog=()=>{
-   const selected=existing.value;
-   existing.replaceChildren(new Option("تعریف قلم جدید",""),...loadedMaterials.map(item=>new Option(item.name,item.name)));
-   existing.value=selected;
-  };
-  existing.onchange=selectItem;
-  catalog.append(mLabel("قلم جدید یا موجود",existing),mLabel("نام قلم",name),mLabel("واحد سنجش",unit),mLabel("گروه قلم",category),
-   mLabel("تعداد تعریف‌شده",count),mLabel("وزن واحد (کیلوگرم)",weight),preview.output,add);
+  catalog.append(mLabel("نام قلم",name),mLabel("واحد سنجش",unit),mLabel("گروه قلم",category),add);
   catalog.onsubmit=async event=>{
    event.preventDefault();
-   const payload={name:name.value.trim(),unit:unit.value.trim(),category:category.value,
-    catalog_quantity:count.value===""?null:count.value,unit_weight_kg:weight.value===""?null:weight.value};
+   const payload={name:name.value.trim(),unit:unit.value.trim(),category:category.value};
    if(!payload.name||!payload.unit)return;
    payload.category=warehouseGroup(payload);
    add.disabled=true;
-   try{
-    if(existing.value)await updateWarehouseMeasures({name:payload.name,catalog_quantity:payload.catalog_quantity,unit_weight_kg:payload.unit_weight_kg});
-    else await addWarehouseMaterial(payload);
-    await load();
-    existing.value=payload.name;
-    selectItem();
-    message.textContent="مشخصات قلم ذخیره شد.";
-   }catch(error){message.textContent=error.message;}finally{add.disabled=false;}
+   try{await addWarehouseMaterial(payload);catalog.reset();category.value="other";await load();message.textContent="قلم ذخیره شد.";}
+   catch(error){message.textContent=error.message;}finally{add.disabled=false;}
   };
   const catalogPanel=mEl("details","warehouse-catalog");
-  catalogPanel.append(mEl("summary",null,"تعریف و ویرایش قلم کالا"),catalog,mEl("p","hint","وزن کل = تعداد × وزن واحد. تعداد تعریف‌شده با رسید تحویل به موجودی تبدیل می‌شود."));
+  catalogPanel.append(mEl("summary",null,"تعریف قلم کالا"),catalog);
   delivery.append(catalogPanel);
  }
  if(canDeliver){
@@ -283,18 +249,23 @@ function renderWarehouse(initial={}){
   quantity.required=true;
   quantity.max="999999999.999999";
   const submit=mEl("button","button primary","ثبت رسید تحویل");
-  const preview=weightOutput(quantity,()=>itemOf(material.value));
-  material.onchange=updateDeliveryWeight=preview.refresh;
-  form.append(mLabel("قلم",material),mLabel("تعداد / مقدار",quantity),preview.output,submit);
+  const weight=transactionWeight(quantity);
+  weight.input.required=true;
+  material.onchange=()=>{
+   weight.input.value="";
+   weight.refresh();
+  };
+  form.append(mLabel("قلم",material),mLabel("تعداد / مقدار",quantity),mLabel("وزن واحد (کیلوگرم)",weight.input),weight.output,submit);
   const post=warehouseWriter();
   form.onsubmit=async event=>{
    event.preventDefault();
-   const data={...scope(),kind:"received",material:material.value,quantity:quantity.value};
+   const data={...scope(),kind:"received",material:material.value,quantity:quantity.value,unit_weight_kg:weight.input.value};
    if(!data.destination||!data.material||material.disabled)return;
    submit.disabled=true;
    try{
     await post(data);
-    quantity.value="";
+    quantity.value=weight.input.value="";
+    weight.refresh();
     if(data.crew_type===type.value&&data.destination===destination.value){
      await load();
      selectView(receipts);
@@ -335,8 +306,7 @@ function showMaterialBalance(select,stock){
  }
  const quantity=stock?.balances.find(row=>row.material===select.value)?.balance;
  const unit=stock?.materials.find(item=>item.name===select.value)?.unit||"";
- const weight=totalWeightKg(stock?.materials.find(item=>item.name===select.value),quantity);
- hint.textContent=quantity==null?"":"مانده: "+weightNumber.format(quantity)+" "+unit+(weight==null?"":" · "+weightNumber.format(weight)+" کیلوگرم");
+ hint.textContent=quantity==null?"":"مانده: "+weightNumber.format(quantity)+" "+unit;
 }
 
 function axialMaterialCategory(method){
@@ -401,7 +371,7 @@ function renderStockEntries(data,scope,draftMode=false){
   return root;
  }
  const canWrite=draftMode&&["admin","operator","manager","supervisor"].includes(currentUser()?.role);
- const columns=["قلم","گروه","واحد","موجودی",...weightHeaders,...(canWrite?["مصرف در این گزارش"]:[])];
+ const columns=["قلم","گروه","واحد","موجودی",...(canWrite?["مصرف در این گزارش"]:[])];
  const table=manualTable(columns,[]);
  table.classList.add("warehouse-cards");
  const units=new Map(data.materials.map(item=>[item.name,item]));
@@ -409,14 +379,14 @@ function renderStockEntries(data,scope,draftMode=false){
   const item=units.get(row.material);
   const available=Number(row.balance);
   const tr=mEl("tr");
-  [row.material,warehouseGroups[warehouseGroup(item)],item?.unit||"—",fa(available),...weightCells(item,available).map(value=>typeof value==="number"?weightNumber.format(value):value)].forEach((value,i)=>tr.append(warehouseCell(columns[i],value)));
+  [row.material,warehouseGroups[warehouseGroup(item)],item?.unit||"—",fa(available)].forEach((value,i)=>tr.append(warehouseCell(columns[i],value)));
   if(canWrite&&draftMode){
-   const cell=warehouseCell(columns[6]),draft=operationDraft(scope);
+   const cell=warehouseCell(columns[4]),draft=operationDraft(scope);
    const input=mInput(Number(draft.quantities[row.material]||0),0,0.000001);
    input.max=String(available);
    input.setAttribute("aria-label","مصرف "+row.material);
    input.oninput=()=>{draft.quantities[row.material]=input.value;};
-   cell.append(input,weightOutput(input,()=>item).output);
+   cell.append(input);
    tr.append(cell);
   }
   table.tBodies[0].append(tr);
@@ -489,16 +459,16 @@ async function submitReceiptDecision(receipt,decision){
  const expected=technical?"return_pending":warehouse?"disputed":"pending";
  if(!row||row.status!==expected||(technical?(row.kind!=="returned"||row.work_report_id):row.kind!=="received"))throw Error("این رسید قبلاً بررسی شده است.");
  if(decision.action==="dispute"){
-  Object.assign(row,{status:"disputed",crew_quantity:decision.quantity,discrepancy_note:decision.note});
+  Object.assign(row,{status:"disputed",crew_quantity:decision.quantity,crew_unit_weight_kg:decision.unit_weight_kg,discrepancy_note:decision.note});
  }else{
   if(warehouse||technical){
    if(technical){
     const currentBalance=demoBalances(data.movements).find(item=>warehouseKey(item)===warehouseKey(row))?.balance||0;
     if(Number(decision.quantity??row.quantity)>currentBalance)throw Error("موجودی برای تأیید این برگشتی کافی نیست.");
    }
-   Object.assign(row,{quantity:row.kind==="returned"?decision.quantity??row.quantity:row.crew_quantity??row.quantity,review_note:decision.note});
+   Object.assign(row,{quantity:row.kind==="returned"?decision.quantity??row.quantity:row.crew_quantity??row.quantity,unit_weight_kg:technical?decision.unit_weight_kg??row.unit_weight_kg:row.crew_unit_weight_kg??row.unit_weight_kg,review_note:decision.note});
   }
-  Object.assign(row,{status:"approved"});
+  Object.assign(row,{status:"approved",unit_weight_kg:row.unit_weight_kg??decision.unit_weight_kg});
   row.balance=demoBalances(data.movements).find(item=>warehouseKey(item)===warehouseKey(row))?.balance||0;
  }
  localStorage.setItem(warehouseStorageKey,JSON.stringify(data));
@@ -524,12 +494,11 @@ function renderReceiptReview(panel){
   }catch(e){if(request===version)results.textContent=e.message;}
  }
  const download=mButton("اکسل برگشتی‌ها",async()=>{
-  const header=["رسید","اکیپ یا دستگاه","منطقه","کد پروژه","قلم","مقدار اعلامی","مقدار تأییدشده","مانده",...weightHeaders,"وزن مانده (کیلوگرم)"];
+  const header=["رسید","اکیپ یا دستگاه","منطقه","کد پروژه","قلم","مقدار اعلامی","مقدار تأییدشده","مانده",...weightHeaders];
   const rows=current.map(row=>{
    const item=catalog.find(candidate=>candidate.name===row.material),approved=row.status==="approved";
    return [row.id,row.destination,row.region||"—",projectCode(row),row.material,Number(row.delivered_quantity??row.quantity),
-    approved?Number(row.quantity):"—",approved?Number(row.balance):"—",...weightCells(item,row.quantity),
-    approved?totalWeightKg(item,row.balance)??"—":"—"];
+    approved?Number(row.quantity):"—",approved?Number(row.balance):"—",...weightCells(movementWeight(row,item),row.quantity)];
   });
   await saveXlsxFile([{name:"برگشتی تأییدشده",rows:[header,...rows]}],"warehouse-returns.xlsx",panel).catch(e=>{results.textContent=e.message;});
  });
@@ -551,7 +520,7 @@ function renderReceiptTable(rows,materials,reload,technical=false){
  for(const row of rows){
   const item=lookup.get(row.material),tr=mEl("tr");
   const caption=(row.kind==="returned"?"برگشتی · ":"")+(row.status==="posted"?"ثبت شده":receiptStatus[row.status]);
-  [isoToJalali(row.created_at.slice(0,10)),row.material,warehouseGroups[warehouseGroup(item)],fa(row.quantity),item?.unit||"—",...weightCells(item,row.quantity).map(value=>typeof value==="number"?weightNumber.format(value):value),caption].forEach((value,i)=>tr.append(warehouseCell(columns[i],value)));
+  [isoToJalali(row.created_at.slice(0,10)),row.material,warehouseGroups[warehouseGroup(item)],fa(row.quantity),item?.unit||"—",...weightCells(movementWeight(row,item),row.quantity).map(value=>typeof value==="number"?weightNumber.format(value):value),caption].forEach((value,i)=>tr.append(warehouseCell(columns[i],value)));
   tr.lastElementChild.dataset.status=row.status;
   const td=warehouseCell(columns[8]),error=mEl("p","manual-alert");
   async function send(button,decision){
@@ -560,19 +529,30 @@ function renderReceiptTable(rows,materials,reload,technical=false){
    catch(e){error.textContent=e.message;button.disabled=false;}
   }
   if(canConfirm&&row.kind==="received"&&row.status==="pending"){
-   const confirm=mButton("تأیید دریافت",()=>send(confirm,{action:"accept"}));
-   const dispute=mEl("details","warehouse-item-editor"),amount=mInput(0,0,0.000001),note=mEl("input");
+   const receiving=mEl("details","warehouse-item-editor"),amount=mInput(Number(row.quantity),0,0.000001),note=mEl("input");
+   const weight=transactionWeight(amount,row.unit_weight_kg);
+   amount.required=weight.input.required=true;
    note.maxLength=500;
-   const submit=mButton("ارسال اصلاح به انبار",()=>{
-    if(amount.value===""||!amount.reportValidity()||!note.value.trim()){error.textContent="مقدار واقعی و شرح مغایرت را وارد کنید.";return;}
-    send(submit,{action:"dispute",quantity:amount.value,note:note.value.trim()});
+   const confirm=mButton("تأیید دریافت",()=>{
+    if(!amount.checkValidity()||!weight.input.checkValidity()){receiving.open=true;amount.reportValidity()&&weight.input.reportValidity();return;}
+    if(Number(amount.value)!==Number(row.quantity)||(row.unit_weight_kg!=null&&Number(weight.input.value)!==Number(row.unit_weight_kg))){
+     receiving.open=true;
+     error.textContent="تعداد یا وزن با رسید تحویل فرق دارد. شرح را وارد کنید و مغایرت را بفرستید.";
+     return;
+    }
+    send(confirm,{action:"accept",unit_weight_kg:weight.input.value});
    });
-   dispute.append(mEl("summary",null,"مغایرت"),mLabel("مقدار واقعی",amount),weightOutput(amount,()=>item).output,mLabel("شرح مغایرت",note),submit);
-   td.append(confirm,dispute);
+   const submit=mButton("ارسال اصلاح به انبار",()=>{
+    if(!amount.reportValidity()||!weight.input.reportValidity()||!note.value.trim()){error.textContent="تعداد، وزن واحد و شرح مغایرت را وارد کنید.";return;}
+    send(submit,{action:"dispute",quantity:amount.value,unit_weight_kg:weight.input.value,note:note.value.trim()});
+   });
+   receiving.append(mEl("summary",null,"تعداد و وزن دریافتی / مغایرت"),mLabel("تعداد دریافتی",amount),
+    mLabel("وزن واحد دریافتی (کیلوگرم)",weight.input),weight.output,mLabel("شرح مغایرت",note),submit);
+   td.append(confirm,receiving);
   }
   if(canWarehouse&&row.status==="disputed"){
    const approve=mButton("تأیید اصلاح اکیپ",()=>send(approve,{action:"warehouse_approve"}));
-   td.append(mEl("p",null,"مقدار اصلاحی: "+fa(row.crew_quantity)+" · "+row.discrepancy_note),approve);
+   td.append(mEl("p",null,"مقدار اصلاحی: "+fa(row.crew_quantity)+" · وزن واحد: "+(row.crew_unit_weight_kg==null?"—":weightNumber.format(row.crew_unit_weight_kg)+" کیلوگرم")+" · "+row.discrepancy_note),approve);
   }
   if(technical&&row.status==="return_pending"&&!row.work_report_id){
    const quantity=mInput(Number(row.quantity),0,0.000001);
@@ -710,7 +690,7 @@ async function decideOperationWork(work,action,returns=[]){
    const row=balances.find(row=>warehouseKey(row)===warehouseKey(movement));
    if(item.quantity>Number(row?.balance||0))throw Error("موجودی «"+item.material+"» برای ثبت برگشتی کافی نیست.");
    data.movements.push({...movement,work_report_id:stored.request_id,kind:"returned",status:"return_pending",created_at:new Date().toISOString(),
-    id:(data.movements.at(-1)?.id||0)+1,delivered_quantity:item.quantity,balance:0});
+    id:(data.movements.at(-1)?.id||0)+1,delivered_quantity:item.quantity,delivered_unit_weight_kg:item.unit_weight_kg,balance:0});
   }
   stored.status="technical_pending";
  }
@@ -724,15 +704,17 @@ function workReportCard(work){
  for(const item of work.returns||[]){
   const row=entries.get(item.material)||{item,opening:null,consumed:0,declared:0,returned:0,balance:null};
   row.declared+=Number(item.delivered_quantity??item.quantity);
+  row.returnItem=item;
   if(item.status==="approved"){row.returned+=Number(item.quantity);row.balance=Number(item.balance);}
   entries.set(item.material,row);
  }
- const rows=[...entries].map(([material,{item,opening,consumed,declared,returned,balance}])=>[
-  material,item.unit||"—",opening??"—",consumed,declared,returned,balance??"—",unitWeightKg(item)??"—",
-  ...[consumed,declared,returned,balance].map(quantity=>totalWeightKg(item,quantity)??"—")
+ const rows=[...entries].map(([material,{item,returnItem,opening,consumed,declared,returned,balance}])=>[
+  material,item.unit||"—",opening??"—",consumed,declared,returned,balance??"—",unitWeightKg(returnItem||item)??"—",
+  totalWeightKg(item,consumed)??"—",
+  totalWeightKg(returnItem||item,declared)??"—",totalWeightKg(returnItem||item,returned)??"—"
  ]);
  const headers=["قلم","واحد","موجودی پیش از مصرف","مصرف","برگشتی اعلامی","برگشتی تأییدشده","مانده",
-  "وزن واحد (کیلوگرم)","وزن مصرف","وزن برگشتی اعلامی","وزن برگشتی تأییدشده","وزن مانده"];
+  "وزن واحد (کیلوگرم)","وزن مصرف","وزن برگشتی اعلامی","وزن برگشتی تأییدشده"];
  const table=manualTable(headers,rows.map(row=>row.map((value,index)=>index>=7&&typeof value==="number"?weightNumber.format(value):value)));
  table.dataset.excelRows=JSON.stringify([headers,...rows]);
  card.append(mEl("h4",null,"اقلام گزارش و مانده پس از تأیید برگشتی"),table,
@@ -752,16 +734,19 @@ function renderWorkReports(scope,data,reload){
    if(work.status==="awaiting_return"){
     const inputRows=data.balances.filter(row=>Number(row.balance)>0).map(row=>{
      const input=mInput(0,0,0.000001);input.max=String(row.balance);
-     return {input,row};
+     return {input,row,weight:transactionWeight(input)};
     });
     const grid=mEl("div","manual-grid");
-    for(const {input,row} of inputRows){
-     const item=data.materials.find(candidate=>candidate.name===row.material);
-     grid.append(mLabel(row.material+" · مانده "+fa(row.balance),input),weightOutput(input,()=>item).output);
-    }
+    for(const {input,row,weight} of inputRows)grid.append(mLabel(row.material+" · تعداد برگشتی (مانده "+fa(row.balance)+")",input),
+     mLabel("وزن واحد برگشتی "+row.material+" (کیلوگرم)",weight.input),weight.output);
     const send=mButton("ارسال برگه به دفتر فنی",async()=>{
      if(inputRows.some(({input})=>!input.reportValidity()))return;
-     const returns=quantityEntries(Object.fromEntries(inputRows.map(({input,row})=>[row.material,input.value])));
+     const selected=inputRows.filter(({input})=>Number(input.value)>0);
+     if(selected.some(({weight})=>!weight.input.value||!weight.input.reportValidity())){
+      status.textContent="وزن واحد اقلام برگشتی را وارد کنید.";
+      return;
+     }
+     const returns=selected.map(({row,input,weight})=>({material:row.material,quantity:input.value,unit_weight_kg:weight.input.value}));
      send.disabled=true;
      try{await decideOperationWork(work,"returns",returns);await reload();}catch(e){status.textContent=e.message;send.disabled=false;}
     });
