@@ -5,11 +5,13 @@ import hashlib
 import hmac
 import os
 import secrets
+import re
+import unicodedata
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Generator, Literal
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Response
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import Date, DateTime, Float, ForeignKey, Integer, JSON, Numeric, String, create_engine, func, select, inspect, text, update
@@ -41,6 +43,8 @@ class User(Base):
     password_hash: Mapped[str] = mapped_column(String(300))
     role: Mapped[str] = mapped_column(String(20), default="operator")
     active: Mapped[bool] = mapped_column(default=True)
+    registration_pending: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
+    report_scope: Mapped[str | None] = mapped_column(String(12), nullable=True)
 
 class Report(Base):
     __tablename__ = "reports"
@@ -173,6 +177,11 @@ class WarehouseBalance(Base):
 
 Base.metadata.create_all(bind=engine)
 with engine.begin() as connection:
+    user_columns = {column["name"] for column in inspect(connection).get_columns("users")}
+    if "registration_pending" not in user_columns:
+        connection.execute(text("ALTER TABLE users ADD COLUMN registration_pending BOOLEAN NOT NULL DEFAULT false"))
+    if "report_scope" not in user_columns:
+        connection.execute(text("ALTER TABLE users ADD COLUMN report_scope VARCHAR(12)"))
     material_columns = {column["name"] for column in inspect(connection).get_columns("warehouse_materials")}
     if "packages" not in material_columns:
         connection.execute(text("ALTER TABLE warehouse_materials ADD COLUMN packages JSON"))
@@ -325,6 +334,34 @@ def calculate_effective_length(length_m: float, filled_parts: float, empty_parts
     return length_m * calculate_marking_ratio(filled_parts, empty_parts)
 
 
+def normalized_username(name: str) -> str:
+    name = unicodedata.normalize("NFC", name.strip())
+    name = name.translate(str.maketrans({"ي": "ی", "ى": "ی", "ك": "ک", "‌": " "}))
+    return " ".join(name.split())
+
+
+PERSIAN_SURNAME = re.compile(r"[آابپتثجچحخدذرزژسشصضطظعغفقکگلمنوهیءأؤئۀ]+(?: [آابپتثجچحخدذرزژسشصضطظعغفقکگلمنوهیءأؤئۀ]+)*")
+
+
+class PublicRegistration(BaseModel):
+    given_name: str = Field(min_length=1, max_length=40)
+    surname: str = Field(min_length=1, max_length=80)
+    password: str | None = Field(default=None, max_length=200)
+    role: Literal["supervisor", "manager"]
+
+
+class RegistrationOutput(BaseModel):
+    username: str
+    sign_in_code: str | None = None
+
+
+def can_view_all_reports(user: User, *, legacy: bool = False) -> bool:
+    return user.role == "admin" or (
+        user.role != "warehouse" and
+        (user.report_scope == "all" or (user.report_scope is None and (user.role == "technical" or (legacy and user.role == "viewer"))))
+    )
+
+
 class LoginInput(BaseModel):
     username: str = Field(min_length=1, max_length=80)
     password: str = Field(min_length=1, max_length=200)
@@ -342,6 +379,8 @@ class UserOutput(BaseModel):
     display_name: str
     role: str
     active: bool
+    registration_pending: bool
+    report_scope: Literal["own", "all"] | None = None
 
 class ItemOutput(BaseModel):
     material: str
@@ -486,11 +525,42 @@ with SessionLocal() as db:
 def health() -> dict[str, str]:
     return {"status": "ok", "service": "roadmarking-api"}
 
+@app.post("/api/auth/register", status_code=201, response_model=RegistrationOutput)
+def register(payload: PublicRegistration, response: Response, db: Session = Depends(get_db)):
+    surname = normalized_username(payload.surname)
+    given_name = normalized_username(payload.given_name)
+    if not PERSIAN_SURNAME.fullmatch(surname) or not given_name:
+        raise HTTPException(422, "نام و نام خانوادگی را وارد کنید. نام خانوادگی باید با حروف فارسی باشد.")
+    password = payload.password or None
+    if password is not None and (len(password) < 10 or not password.strip()):
+        raise HTTPException(422, "رمز انتخابی باید حداقل ۱۰ نویسه داشته باشد")
+    if db.scalar(select(User.id).where(User.username == surname)) is not None:
+        raise HTTPException(409, "این نام خانوادگی قبلاً ثبت شده است. برای حساب هم‌نام با مدیر سامانه هماهنگ کنید.")
+    code = secrets.token_urlsafe(18) if password is None else None
+    db.add(User(username=surname, display_name=f"{given_name} {surname}", role=payload.role,
+                password_hash=hash_password(password or code), active=False, registration_pending=True,
+                report_scope="own"))
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "این نام خانوادگی قبلاً ثبت شده است") from None
+    response.headers["Cache-Control"] = "no-store"
+    return RegistrationOutput(username=surname, sign_in_code=code)
+
+
 @app.post("/api/auth/login")
 def login(payload: LoginInput, db: Session = Depends(get_db)) -> dict:
-    user = db.scalar(select(User).where(User.username == payload.username.strip()))
-    if user is None or not user.active or not verify_password(payload.password, user.password_hash):
+    name = payload.username.strip()
+    user = db.scalar(select(User).where(User.username == name))
+    if user is None:
+        user = db.scalar(select(User).where(User.username == normalized_username(name)))
+    if user is None or not verify_password(payload.password, user.password_hash):
         raise HTTPException(status_code=401, detail="نام کاربری یا رمز عبور اشتباه است")
+    if user.registration_pending:
+        raise HTTPException(403, "ثبت‌نام در انتظار تأیید مدیر است")
+    if not user.active:
+        raise HTTPException(401, "نام کاربری یا رمز عبور اشتباه است")
     return {"access_token": make_token(user), "token_type": "bearer", "expires_in": TOKEN_HOURS * 3600, "user": UserOutput.model_validate(user).model_dump()}
 
 @app.get("/api/auth/me", response_model=UserOutput)
@@ -1103,6 +1173,7 @@ def edit_work_report(request_id: str, payload: TechnicalReportEdit, user: User =
         raise HTTPException(403, "ویرایش گزارش در اختیار دفتر فنی است")
     claimed = db.scalar(update(CrewWorkReport).where(
         CrewWorkReport.request_id == request_id,
+        True if can_view_all_reports(user) else CrewWorkReport.actor_id == user.id,
         CrewWorkReport.status.in_(("return_pending", "technical_pending", "approved")),
     ).values(status=CrewWorkReport.status).returning(CrewWorkReport.request_id))
     if claimed is None:
@@ -1195,7 +1266,7 @@ def list_work_reports(user: User = Depends(get_current_user), db: Session = Depe
     query = select(CrewWorkReport)
     if user.role == "technical":
         query = query.where(CrewWorkReport.status.in_(("return_pending", "technical_pending", "approved")))
-    elif user.role != "admin":
+    if not can_view_all_reports(user):
         query = query.where(CrewWorkReport.actor_id == user.id)
     return [work_response(db, row) for row in db.scalars(query.order_by(CrewWorkReport.created_at.desc()).limit(200))]
 
@@ -1245,6 +1316,7 @@ def approve_work_report(
     if user.role not in ("admin", "technical"):
         raise HTTPException(403, "تأیید گزارش در اختیار دفتر فنی است")
     claimed = db.scalar(update(CrewWorkReport).where(CrewWorkReport.request_id == request_id,
+        True if can_view_all_reports(user) else CrewWorkReport.actor_id == user.id,
         CrewWorkReport.status.in_(("return_pending", "technical_pending"))).values(status="approved").returning(CrewWorkReport.request_id))
     if claimed is None:
         raise HTTPException(409, "گزارش هنوز آمادهٔ تأیید نیست یا قبلاً تأیید شده است")
@@ -1364,7 +1436,7 @@ def edit_legacy_report(report_id: int, payload: ReportInput, user: User = Depend
     if db.bind.dialect.name == "sqlite":
         db.execute(update(Report).where(Report.id == report_id).values(report_date=Report.report_date))
     report = db.get(Report, report_id)
-    if report is None:
+    if report is None or (not can_view_all_reports(user, legacy=True) and report.owner_user_id != user.id):
         raise HTTPException(404, "گزارش پیدا نشد")
     old_device = report.device_name
     devices = {old_device, payload.device_name.strip()}
@@ -1400,7 +1472,7 @@ def list_reports(limit: int = Query(default=100, ge=1, le=500), offset: int = Qu
     if user.role == "warehouse":
         raise HTTPException(403, "حساب انباردار به گزارش‌های عملیات دسترسی ندارد")
     statement = select(Report).order_by(Report.report_date.desc(), Report.id.desc())
-    if user.role not in ("admin", "manager", "viewer", "warehouse", "technical"):
+    if not can_view_all_reports(user, legacy=True):
         statement = statement.where(Report.owner_user_id == user.id)
     return list(db.scalars(statement.offset(offset).limit(limit)).unique())
 
@@ -1409,13 +1481,14 @@ def get_report(report_id: int, user: User = Depends(get_current_user), db: Sessi
     if user.role == "warehouse":
         raise HTTPException(403, "حساب انباردار به گزارش‌های عملیات دسترسی ندارد")
     report = db.get(Report, report_id)
-    if report is None or (user.role not in ("admin", "manager", "viewer", "warehouse", "technical") and report.owner_user_id != user.id):
+    if report is None or (not can_view_all_reports(user, legacy=True) and report.owner_user_id != user.id):
         raise HTTPException(status_code=404, detail="گزارش پیدا نشد")
     return report
 
 
 class AccountUpdate(BaseModel):
     active: bool | None = None
+    report_scope: Literal["own", "all"] | None = None
     role: str | None = Field(default=None, pattern="^(admin|manager|supervisor|operator|warehouse|viewer|technical)$")
     password: str | None = Field(default=None, min_length=10, max_length=200)
 
@@ -1428,6 +1501,10 @@ def update_account(user_id: int, payload: AccountUpdate, admin: User = Depends(r
         raise HTTPException(status_code=400, detail="حساب مدیر قابل غیرفعال‌سازی یا تنزل نیست")
     if payload.active is not None:
         account.active = payload.active
+        if payload.active:
+            account.registration_pending = False
+    if "report_scope" in payload.model_fields_set and account.role != "admin":
+        account.report_scope = payload.report_scope
     if payload.role is not None:
         account.role = payload.role
     if payload.password is not None:

@@ -1,11 +1,24 @@
-const roleNames={admin:"مدیر",manager:"مسئول خط‌کشی",supervisor:"ناظر",operator:"اپراتور",warehouse:"انبار",viewer:"مشاهده‌گر",technical:"دفتر فنی"};
+const roleNames={admin:"مدیر",manager:"سراکیپ / مسئول خط‌کشی",supervisor:"ناظر",operator:"اپراتور",warehouse:"انبار",viewer:"مشاهده‌گر",technical:"دفتر فنی"};
 async function loadUsers(){
  const box=document.getElementById("user-list");if(!currentUser()||currentUser().role!=="admin")return;
  try{const r=await fetch(API_BASE+"/api/admin/operators",{headers:authHeaders()});if(!r.ok)throw Error("دریافت کاربران ناموفق بود");const users=await r.json();box.replaceChildren();
- for(const u of users){const row=document.createElement("div");row.style.cssText="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0";const name=document.createElement("span");name.textContent=u.display_name+" ("+u.username+") "+(u.active?"فعال":"غیرفعال");row.append(name);
+ for(const u of users){const row=document.createElement("div");row.style.cssText="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0";const name=document.createElement("span");name.textContent=u.display_name+" ("+u.username+") "+(u.registration_pending?"در انتظار تأیید":u.active?"فعال":"غیرفعال");row.append(name);
  const select=document.createElement("select");for(const [v,t] of Object.entries(roleNames)){const o=new Option(t,v);select.add(o);}select.value=u.role;select.disabled=u.role==="admin";row.append(select);
  const change=async payload=>{try{const res=await fetch(API_BASE+"/api/admin/users/"+u.id,{method:"POST",headers:authHeaders({"Content-Type":"application/json"}),body:JSON.stringify(payload)});if(!res.ok)throw Error(apiSaveError(await res.json()));await loadUsers();showSaveFeedback("تغییر حساب ذخیره شد.");return true;}catch(e){document.getElementById("operator-message").textContent=e.message;showSaveFeedback(e.message,true);return false;}};
- select.onchange=()=>change({role:select.value});const toggle=document.createElement("button");toggle.type="button";toggle.textContent=u.active?"غیرفعال":"فعال";toggle.disabled=u.role==="admin";toggle.onclick=()=>change({active:!u.active});row.append(toggle);const pass=document.createElement("input");pass.type="password";pass.placeholder="رمز جدید";pass.autocomplete="new-password";const save=document.createElement("button");save.type="button";save.textContent="تغییر رمز";save.onclick=async()=>{if(pass.value.length<10){showSaveFeedback("رمز جدید باید حداقل ۱۰ نویسه داشته باشد.",true);return;}save.disabled=true;if(await change({password:pass.value}))pass.value="";save.disabled=false;};row.append(pass,save);box.append(row);}
+ const scope=document.createElement("select"),scopeLabel=document.createElement("label");
+ scopeLabel.textContent="گزارش‌های قابل مشاهده";
+ scope.append(new Option("پیش‌فرض نقش",""),new Option("فقط گزارش‌های خودش","own"),new Option("همه گزارش‌ها","all"));
+ scope.value=u.report_scope??"";
+ scope.disabled=u.role==="admin"||u.role==="warehouse";
+ scope.onchange=async()=>{
+  scope.disabled=true;
+  if(!await change({report_scope:scope.value||null})){
+   scope.value=u.report_scope??"";
+   scope.disabled=false;
+  }
+ };
+ scopeLabel.append(scope);row.append(scopeLabel);
+ select.onchange=()=>change({role:select.value});const toggle=document.createElement("button");toggle.type="button";toggle.textContent=u.registration_pending?"تأیید ثبت‌نام":u.active?"غیرفعال":"فعال";toggle.disabled=u.role==="admin";toggle.onclick=()=>change({active:!u.active});row.append(toggle);const pass=document.createElement("input");pass.type="password";pass.placeholder="رمز جدید";pass.autocomplete="new-password";const save=document.createElement("button");save.type="button";save.textContent="تغییر رمز";save.onclick=async()=>{if(pass.value.length<10){showSaveFeedback("رمز جدید باید حداقل ۱۰ نویسه داشته باشد.",true);return;}save.disabled=true;if(await change({password:pass.value}))pass.value="";save.disabled=false;};row.append(pass,save);box.append(row);}
  }catch(e){box.textContent=e.message;}
 }
 function chooseMapPoint(row,kind){

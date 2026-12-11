@@ -42,9 +42,40 @@ const token = () => sessionStorage.getItem(TOKEN_KEY) || "";
 const currentUser = () => { try { return JSON.parse(sessionStorage.getItem(USER_KEY) || "null"); } catch { return null; } };
 const authHeaders = extra => ({ ...(extra || {}), ...(token() ? { Authorization: "Bearer " + token() } : {}) });
 
+function mountRegistration(){
+ if(LOCAL_DEMO||!API_BASE)return;
+ const template=document.createElement("template");
+ template.innerHTML=`<details id="registration-panel" hidden>
+    <summary>ثبت‌نام ناظر یا سراکیپ</summary>
+    <form id="register-form" class="grid login-grid">
+      <label>نام<input name="given_name" autocomplete="given-name" maxlength="40" required></label>
+      <label>نام خانوادگی به فارسی<input name="surname" autocomplete="family-name" maxlength="80" required></label>
+      <label>نقش<select name="role"><option value="supervisor">ناظر</option><option value="manager">سراکیپ</option></select></label>
+      <label>رمز عبور (اختیاری، حداقل ۱۰ نویسه)<input name="password" type="password" autocomplete="new-password" minlength="10" maxlength="200"></label>
+      <p class="hint">نام خانوادگی، نام کاربری شماست. اگر رمز وارد نکنی، سامانه یک کد ورود اختصاصی می‌دهد. حساب پس از تأیید مدیر فعال می‌شود.</p>
+      <button class="button primary" type="submit">ارسال درخواست ثبت‌نام</button>
+    </form>
+    <p id="registration-message" role="status"></p>
+    <p id="registration-code" hidden>کد ورود را برای دفعات بعد نگه دار. این کد فقط همین‌جا نمایش داده می‌شود. <code dir="ltr"></code></p>
+  </details>`;
+ document.getElementById("login-panel").append(template.content);
+ document.getElementById("register-form").addEventListener("submit",registerAccount);
+}
+
 function updateAuthView() {
   const user = currentUser();
   document.getElementById("login-panel").hidden = !!user;
+  const registration = document.getElementById("registration-panel");
+  if(registration){
+    registration.hidden = LOCAL_DEMO || !API_BASE;
+    if(user){
+      registration.open=false;
+      document.getElementById("registration-message").textContent="";
+      const code=document.getElementById("registration-code");
+      code.querySelector("code").textContent="";
+      code.hidden=true;
+    }
+  }
   document.getElementById("session-panel").hidden = !user;
   document.getElementById("app-panels").hidden = !user || crewMode()==="manual";
   document.getElementById("manual-panels").hidden = !user || crewMode()!=="manual";
@@ -90,6 +121,31 @@ async function login(event) {
     await loadReports();
   } catch (error) { message.textContent = error.message || "ارتباط با سرور برقرار نشد."; }
 }
+async function registerAccount(event){
+ event.preventDefault();
+ const form=event.currentTarget,button=form.querySelector("button"),message=document.getElementById("registration-message");
+ const code=document.getElementById("registration-code");
+ if(button.disabled)return;
+ button.disabled=true;
+ message.textContent="در حال ارسال درخواست…";
+ code.querySelector("code").textContent="";
+ code.hidden=true;
+ try{
+  const payload=Object.fromEntries(new FormData(form));
+  const result=await fetch(API_BASE+"/api/auth/register",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
+  const data=await result.json();
+  if(!result.ok)throw Error(apiSaveError(data));
+  form.reset();
+  document.getElementById("login-username").value=data.username;
+  message.textContent="ثبت‌نام با نام کاربری «"+data.username+"» انجام شد. پس از تأیید مدیر، وارد شو.";
+  if(data.sign_in_code){
+   code.querySelector("code").textContent=data.sign_in_code;
+   code.hidden=false;
+  }
+ }catch(error){message.textContent=error.message||"ارسال درخواست ثبت‌نام انجام نشد.";}
+ finally{button.disabled=false;}
+}
+
 function logout() {
   axialWarehouseStock=null;
   centralWorkReports=[];
@@ -308,6 +364,7 @@ async function syncReports(){
  if(synced)statusEl.textContent=fa(synced)+" گزارش با موفقیت به سرور ارسال شد.";updateSyncStatus();await loadReports();
 }
 document.getElementById("login-form").addEventListener("submit",login);
+mountRegistration();
 document.getElementById("open-axial-warehouse").onclick=()=>showWorkspaceTab("warehouse",{
  crew_type:"axial",destination:document.getElementById("device-name").value,
  region:document.getElementById("region").value
