@@ -22,6 +22,10 @@ DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./roadmarking-demo.db" if os
 DEMO_MODE = os.getenv("ROADMARKING_DEMO", "") == "1"
 APP_SECRET_KEY = os.getenv("APP_SECRET_KEY", "") or (secrets.token_urlsafe(48) if DEMO_MODE else "")
 TOKEN_HOURS = int(os.getenv("TOKEN_HOURS", "12"))
+for provider_scheme in ("postgres://", "postgresql://"):
+    if DATABASE_URL.startswith(provider_scheme):
+        DATABASE_URL = DATABASE_URL.replace(provider_scheme, "postgresql+psycopg://", 1)
+        break
 connect_args = {"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {}
 engine = create_engine(DATABASE_URL, connect_args=connect_args, pool_pre_ping=True)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
