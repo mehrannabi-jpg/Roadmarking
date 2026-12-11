@@ -110,10 +110,11 @@ async function createOperator(event) {
       })
     });
     const data = await response.json();
-    if (!response.ok) throw new Error(data.detail || "ساخت حساب انجام نشد");
-    message.textContent = "حساب اپراتور ساخته شد: " + data.display_name;
+    if (!response.ok) throw new Error(apiSaveError(data));
+    message.textContent = "حساب کاربری ساخته شد: " + data.display_name;
+    showSaveFeedback(message.textContent);
     document.getElementById("operator-form").reset(); await loadUsers();
-  } catch (error) { message.textContent = error.message || "خطا در ساخت حساب"; }
+  } catch (error) { message.textContent = error.message || "خطا در ساخت حساب";showSaveFeedback(message.textContent,true); }
 }
 function addRow() {
   const fragment = template.content.cloneNode(true);
@@ -264,7 +265,8 @@ function printReport(report,autoPrint){
  if(autoPrint)frame.addEventListener('load',()=>setTimeout(()=>{try{frame.contentWindow.focus();frame.contentWindow.print();}catch(error){}},600),{once:true});
 }
 function filteredAxialReports(reports,remoteReports){
- const all=new Map();for(const r of [...remoteReports,...reports]){const k=r.server_id?"s"+r.server_id:remoteReports.includes(r)?"s"+r.id:"l"+r.id;all.set(k,r);}
+ const all=new Map(),key=r=>r.work_flow||r.client_id||(r.server_id?"s"+r.server_id:remoteReports.includes(r)?"s"+r.id:"l"+r.id);
+ for(const r of [...reports,...remoteReports,...centralWorkReports.filter(work=>work.crew_type==="axial").map(work=>work.report)])all.set(key(r),r);
  const search=document.getElementById("axial-search").value;
  const project=document.getElementById("axial-project").value;
  return sortEntries([...all.values()].filter(r=>matchesProject(r,project)&&reportSearch([isoToJalali(r.report_date),r.operator,r.device_name,r.report_no||r.id,r.region],search)),document.getElementById("axial-sort").value);
@@ -284,9 +286,7 @@ async function exportReportsExcel(selected){
 }
 async function loadReports(){
  const local=readReports();let remote=[];if(!currentUser()||currentUser().role==="warehouse")return;
- if(crewMode()==="technical"||currentUser().role==="technical"){
-  try{centralWorkReports=await loadWorkReports();renderTechnical();}catch{}
- }
+ try{centralWorkReports=await loadWorkReports();if(crewMode()==="technical"||currentUser().role==="technical")renderTechnical();}catch(error){if(crewMode()==="technical")showSaveFeedback(error.message,true);}
  if(API_BASE&&navigator.onLine&&token()){try{const response=await fetch(API_BASE+"/api/reports",{headers:authHeaders()});if(response.status===401){logout();throw new Error("نشست پایان یافته؛ دوباره وارد شوید.");}if(!response.ok)throw new Error("دریافت گزارش‌ها ناموفق بود");remote=await response.json();remoteReportsCache=remote;if(crewMode()==="technical")renderTechnical();await loadInventoryForDevice();updateOpeningBalances();}catch(error){statusEl.textContent=error.message||"گزارش‌های سرور دریافت نشدند.";}}
  renderReports(local,remote);updateSyncStatus();
 }
@@ -329,20 +329,19 @@ document.getElementById("sync").addEventListener("click",syncReports);
 document.getElementById("device-name").addEventListener("change",loadInventoryForDevice);
 window.addEventListener("online",updateSyncStatus);window.addEventListener("offline",updateSyncStatus);
 form.addEventListener("submit",async event=>{
- event.preventDefault();if(!currentUser()||!token()){logout();return;}if(!["admin","operator","manager","supervisor"].includes(currentUser().role)){statusEl.textContent="دسترسی ثبت گزارش ندارید.";return;}let items;try{items=collectRows();jalaliToISO(document.getElementById("report-date").value);}catch(error){statusEl.textContent=error.message||"تاریخ شمسی معتبر نیست.";return;}
+ event.preventDefault();if(!currentUser()||!token()){logout();showSaveFeedback("برای ثبت گزارش دوباره وارد شوید.",true);return;}if(!["admin","operator","manager","supervisor"].includes(currentUser().role)){showSaveFeedback("دسترسی ثبت گزارش ندارید.",true);return;}let items;try{items=collectRows();jalaliToISO(document.getElementById("report-date").value);}catch(error){statusEl.textContent=error.message||"تاریخ شمسی معتبر نیست.";showSaveFeedback(statusEl.textContent,true);return;}
  const colorInputs=["white-received","white-consumed","yellow-received","yellow-consumed","thinner-received","thinner-consumed"].map(id=>number("#"+id));
- if(colorInputs.some(value=>!Number.isFinite(value)||value<0)){statusEl.textContent="مقدار رنگ (دریافتی و مصرف) نمی‌تواند منفی باشد.";return;}
+ if(colorInputs.some(value=>!Number.isFinite(value)||value<0)){statusEl.textContent="مقدار رنگ (دریافتی و مصرف) نمی‌تواند منفی باشد.";showSaveFeedback(statusEl.textContent,true);return;}
  updateOpeningBalances();
- if(number("#white-opening")+number("#white-received")-number("#white-consumed")<0||number("#yellow-opening")+number("#yellow-received")-number("#yellow-consumed")<0||number("#thinner-opening")+number("#thinner-received")-number("#thinner-consumed")<0){statusEl.textContent="موجودی رنگ یا تینر کافی نیست؛ مصرف نباید از موجودی قبلی به‌علاوه دریافتی بیشتر باشد.";return;}
- if(items.some(i=>!i.material)){statusEl.textContent="برای هر ردیف، رنگی با ماندهٔ مثبت از موجودی دستگاه انتخاب کنید.";return;}
- if(items.some(i=>!i.pay_method)){statusEl.textContent="روش اجرا برای محاسبه کارانه را انتخاب کنید.";return;}
- if(!items.length||!document.getElementById("device-name").value||!document.getElementById("operator").value||!document.getElementById("supervisor").value||items.some(item=>!item.address||!item.marking_type||![15,20].includes(item.width_cm)||!["سفید","زرد"].includes(item.color)||(item.marking_type!=="ممتد"&&item.filled_parts+item.empty_parts<=0))){statusEl.textContent="حداقل یک ردیف کامل و اطلاعات اصلی گزارش را وارد کنید.";return;}
+ if(number("#white-opening")+number("#white-received")-number("#white-consumed")<0||number("#yellow-opening")+number("#yellow-received")-number("#yellow-consumed")<0||number("#thinner-opening")+number("#thinner-received")-number("#thinner-consumed")<0){statusEl.textContent="موجودی رنگ یا تینر کافی نیست؛ مصرف نباید از موجودی قبلی به‌علاوه دریافتی بیشتر باشد.";showSaveFeedback(statusEl.textContent,true);return;}
+
  const totals=calculate(),whiteOpening=number("#white-opening"),whiteReceived=number("#white-received"),yellowOpening=number("#yellow-opening"),yellowReceived=number("#yellow-received"),thinnerOpening=number("#thinner-opening"),thinnerReceived=number("#thinner-received"),thinnerConsumed=number("#thinner-consumed"),reports=readReports(),id=Date.now(),user=currentUser();
  const report={id,report_no:nextReportNumber(),owner_user_id:user.id,client_id:crypto.randomUUID?.()||("local-"+id+"-"+Math.random().toString(36).slice(2)),synced:false,report_date:jalaliToISO(document.getElementById("report-date").value),device_name:document.getElementById("device-name").value,region:document.getElementById("region").value.trim(),project_code:projectCode({region:document.getElementById("region").value}).replace(/^—$/,""),operator:document.getElementById("operator").value,assistant_operator:document.getElementById("assistant").value,supervisor_name:document.getElementById("supervisor").value,line_maintenance_team:document.getElementById("line-maintenance-team").value,line_maintenance_count:Number(document.getElementById("line-maintenance-count").value),vehicle_passenger:document.getElementById("vehicle-passenger").checked,vehicle_nissan:document.getElementById("vehicle-nissan").checked,thinner_opening:thinnerOpening,thinner_received:thinnerReceived,thinner_consumed:thinnerConsumed,thinner_balance:thinnerOpening+thinnerReceived-thinnerConsumed,white_opening:whiteOpening,white_received:whiteReceived,white_consumed:totals.white_consumed,white_balance:whiteOpening+whiteReceived-totals.white_consumed,yellow_opening:yellowOpening,yellow_received:yellowReceived,yellow_consumed:totals.yellow_consumed,yellow_balance:yellowOpening+yellowReceived-totals.yellow_consumed,created_at:new Date().toISOString(),items:items.map(item=>({...item,white_rate_per_meter:0,yellow_rate_per_meter:0,white_consumption:0,yellow_consumption:0}))};
  const submit=form.querySelector("[type=submit]");
  if(submit.disabled)return;
  submit.disabled=true;
  try{
+  validateOperationReport("axial",report);
   await saveOperationWork("axial",report);
   report.synced=true;
   reports.push(report);saveReports(reports);
@@ -353,7 +352,8 @@ form.addEventListener("submit",async event=>{
   document.getElementById("jalali-calendar").hidden=true;
   updateTotals();renderReports(readReports(),remoteReportsCache);
   showWorkspaceTab("warehouse",{crew_type:"axial",destination:report.device_name});
- }catch(error){statusEl.textContent=error.message||"ثبت گزارش کامل نشد.";}
+  showSaveFeedback("گزارش محوری ثبت شد.");
+ }catch(error){statusEl.textContent=error.message||"ثبت گزارش کامل نشد.";showSaveFeedback(statusEl.textContent,true);}
  finally{submit.disabled=false;}
 });
 document.getElementById("report-date").value=jalaliToday();

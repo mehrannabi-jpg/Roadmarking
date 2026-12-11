@@ -4,8 +4,8 @@ async function loadUsers(){
  try{const r=await fetch(API_BASE+"/api/admin/operators",{headers:authHeaders()});if(!r.ok)throw Error("دریافت کاربران ناموفق بود");const users=await r.json();box.replaceChildren();
  for(const u of users){const row=document.createElement("div");row.style.cssText="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0";const name=document.createElement("span");name.textContent=u.display_name+" ("+u.username+") "+(u.active?"فعال":"غیرفعال");row.append(name);
  const select=document.createElement("select");for(const [v,t] of Object.entries(roleNames)){const o=new Option(t,v);select.add(o);}select.value=u.role;select.disabled=u.role==="admin";row.append(select);
- const change=async payload=>{try{const res=await fetch(API_BASE+"/api/admin/users/"+u.id,{method:"POST",headers:authHeaders({"Content-Type":"application/json"}),body:JSON.stringify(payload)});if(!res.ok)throw Error("تغییر حساب ناموفق بود");await loadUsers();}catch(e){document.getElementById("operator-message").textContent=e.message;}};
- select.onchange=()=>change({role:select.value});const toggle=document.createElement("button");toggle.type="button";toggle.textContent=u.active?"غیرفعال":"فعال";toggle.disabled=u.role==="admin";toggle.onclick=()=>change({active:!u.active});row.append(toggle);const pass=document.createElement("input");pass.type="password";pass.placeholder="رمز جدید";pass.autocomplete="new-password";const save=document.createElement("button");save.type="button";save.textContent="تغییر رمز";save.onclick=()=>{if(pass.value.length<10){alert("حداقل ۱۰ نویسه");return;}change({password:pass.value});pass.value="";};row.append(pass,save);box.append(row);}
+ const change=async payload=>{try{const res=await fetch(API_BASE+"/api/admin/users/"+u.id,{method:"POST",headers:authHeaders({"Content-Type":"application/json"}),body:JSON.stringify(payload)});if(!res.ok)throw Error(apiSaveError(await res.json()));await loadUsers();showSaveFeedback("تغییر حساب ذخیره شد.");return true;}catch(e){document.getElementById("operator-message").textContent=e.message;showSaveFeedback(e.message,true);return false;}};
+ select.onchange=()=>change({role:select.value});const toggle=document.createElement("button");toggle.type="button";toggle.textContent=u.active?"غیرفعال":"فعال";toggle.disabled=u.role==="admin";toggle.onclick=()=>change({active:!u.active});row.append(toggle);const pass=document.createElement("input");pass.type="password";pass.placeholder="رمز جدید";pass.autocomplete="new-password";const save=document.createElement("button");save.type="button";save.textContent="تغییر رمز";save.onclick=async()=>{if(pass.value.length<10){showSaveFeedback("رمز جدید باید حداقل ۱۰ نویسه داشته باشد.",true);return;}save.disabled=true;if(await change({password:pass.value}))pass.value="";save.disabled=false;};row.append(pass,save);box.append(row);}
  }catch(e){box.textContent=e.message;}
 }
 function chooseMapPoint(row,kind){
@@ -98,3 +98,113 @@ async function shareManualText(card){const clone=card.cloneNode(true);clone.quer
 function nextReportNumber(){const key="roadmarking.report.sequence.v13";const n=Math.max(140500,Number(localStorage.getItem(key))||0)+1;localStorage.setItem(key,String(n));return n;}
 function reportSearch(values,query){const norm=v=>String(v??"").replace(/[۰-۹]/g,x=>"۰۱۲۳۴۵۶۷۸۹".indexOf(x)).replace(/[٠-٩]/g,x=>"٠١٢٣٤٥٦٧٨٩".indexOf(x)).replace(/ي/g,"ی").replace(/ك/g,"ک").trim().toLowerCase();return norm(query).split(/\s+/).every(q=>norm(values.join(" ")).includes(q));}
 function reportSummary(values,actions){const row=document.createElement("article");row.className="report-summary";const meta=document.createElement("div");meta.className="summary-meta";["تاریخ","اکیپ","شماره گزارش","منطقه"].forEach((label,i)=>{const cell=document.createElement("div"),small=document.createElement("small"),strong=document.createElement("strong");small.textContent=label;strong.textContent=values[i]||"—";cell.append(small,strong);meta.append(cell);});const buttons=document.createElement("div");buttons.className="summary-actions";for(const [name,fn] of actions){const b=document.createElement("button");b.type="button";b.className="button secondary";b.textContent=name;b.onclick=fn;buttons.append(b);}row.append(meta,buttons);return row;}
+
+let saveFeedbackTimer;
+function showSaveFeedback(message,failed=false){
+ let notice=document.getElementById("save-feedback");
+ if(!notice){
+  notice=document.createElement("div");notice.id="save-feedback";notice.className="save-feedback";document.body.append(notice);
+ }
+ notice.setAttribute("role",failed?"alert":"status");
+ notice.dataset.failed=String(failed);
+ notice.textContent=message;
+ notice.hidden=false;
+ clearTimeout(saveFeedbackTimer);
+ if(!failed)saveFeedbackTimer=setTimeout(()=>{notice.hidden=true;},4800);
+}
+function apiSaveError(data){
+ if(typeof data?.detail==="string")return data.detail;
+ if(Array.isArray(data?.detail))return data.detail.map(issue=>issue.loc.slice(1).map(part=>typeof part==="number"?part+1:part).join(" / ")+" · "+issue.msg).join(" | ");
+ return "ثبت در سرور انجام نشد. دوباره تلاش کنید.";
+}
+document.addEventListener("invalid",event=>{
+ const input=event.target;
+ const label=input.labels?.[0]?.firstChild?.textContent?.trim()||input.getAttribute("aria-label")||"فیلد مشخص‌شده";
+ const row=input.closest(".operation-row");
+ const prefix=row?"ردیف "+fa([...row.parentElement.children].indexOf(row)+1)+" — ":"";
+ showSaveFeedback(prefix+label+" — "+(input.validity.valueMissing?"این فیلد را تکمیل کنید.":"مقدار واردشده معتبر نیست."),true);
+},true);
+document.addEventListener("submit",()=>{
+ const notice=document.getElementById("save-feedback");
+ if(notice)notice.hidden=true;
+},true);
+
+function recalculateOperationReport(kind,report){
+ if(kind==="manual"){
+  for(const [index,operation] of report.operations.entries()){
+   if(operation.hatch){
+    const h=operation.hatch;
+    try{
+     if(h.paints.some(p=>!p.color))throw Error("قلم رنگ هاشور را مشخص کنید.");
+     const m=hatchMeasure(h.length,h.widths,h.strips);
+     operation.details=[
+      {component:"هاشور سرد",unit:"متر مربع",length_m:m.coldLength,width_m:m.width,area_m2:m.coldArea,glass_beads:!!h.cold_glass,lacquer:false,kind:"سرد"},
+      {component:"هاشور دوجزیی",unit:"متر طول",length_m:m.dualLength,width_m:.5,area_m2:m.dualArea,glass_beads:!!h.dual_glass,lacquer:!!h.dual_lacquer,kind:"دوجزیی"}
+     ].filter(row=>row.area_m2>0).map(({kind,...row})=>({...row,count:1,factor:1,total_m:row.length_m,color:h.paints.filter(p=>p.kind===kind).map(p=>p.color).join("، ")}));
+    }catch(error){throw Error("ردیف "+fa(index+1)+"، "+error.message);}
+   }else for(const row of operation.details){
+    row.total_m=row.unit==="عدد"?0:mRound(row.length_m*row.count);
+    row.area_m2=row.unit==="عدد"?0:mRound(row.total_m*row.width_m*row.factor);
+   }
+  }
+  report.area=mRound(report.operations.flatMap(o=>o.details).reduce((sum,d)=>sum+d.area_m2,0));
+ }else for(const item of report.items){
+  if(item.marking_type==="ممتد"){item.filled_parts=1;item.empty_parts=0;}
+  const measured=axialMarkingMeasure(item);
+  Object.assign(item,{total_length_m:measured.total,effective_length_m:measured.useful,fill_ratio:measured.total?measured.useful/measured.total:0});
+ }
+}
+function validateOperationReport(kind,report,{legacy=false}={}){
+ const manual=kind==="manual",errors=[];
+ const present=value=>typeof value==="string"&&!!value.trim();
+ const positive=value=>Number.isFinite(value)&&value>0;
+ const whole=value=>Number.isInteger(value)&&value>0;
+ const nonnegative=value=>Number.isFinite(value)&&value>=0;
+ for(const [key,label] of [["region","منطقه"],...(manual?[["crew","اکیپ"],["supervisor","ناظر"]]:[["device_name","دستگاه"],["operator","اپراتور"],["supervisor_name","ناظر"]])]){
+  if(!present(report[key]))errors.push(label+" را مشخص کنید.");
+ }
+ if(manual){
+  try{jalaliToISO(report.date);}catch{errors.push("تاریخ شمسی معتبر وارد کنید.");}
+  if(report.workers==null||report.workers===""||!Number.isInteger(Number(report.workers))||Number(report.workers)<0)errors.push("تعداد کارگر را وارد کنید.");
+ }else if(!/^\d{4}-\d{2}-\d{2}$/.test(report.report_date)||!Number.isFinite(Date.parse(report.report_date))||new Date(report.report_date).toISOString().slice(0,10)!==report.report_date)errors.push("تاریخ گزارش معتبر نیست.");
+ const items=manual?report.operations:report.items;
+ if(!items?.length)errors.push("حداقل یک ردیف عملیات وارد کنید.");
+ for(const [index,row] of (items||[]).entries()){
+  const missing=[];
+  if(!present(row.address))missing.push("آدرس");
+  if(manual){
+   if(!present(row.pattern))missing.push("الگو");
+   if(!row.details?.length)missing.push("زیرردیف عملیات");
+   for(const [i,d] of (row.details||[]).entries()){
+    const names=[];
+    if(!present(d.component))names.push("عنوان");
+    if(!["عدد","متر طول","متر مربع"].includes(d.unit))names.push("واحد");
+    if(!present(d.color))names.push("قلم رنگ");
+    if(!whole(d.count))names.push("تعداد");
+    if(d.unit!=="عدد"&&((!row.hatch&&!positive(d.length_m))||!positive(d.width_m)||!positive(d.factor)))names.push("طول، عرض و ضریب");
+    if(names.length)missing.push("زیرردیف "+fa(i+1)+" ("+names.join("، ")+")");
+   }
+  }else{
+   if(!payTypes.includes(row.pay_method))missing.push("روش اجرا");
+   if(!["ممتد","منقطع","کرکره‌ای"].includes(row.marking_type))missing.push("نوع خط");
+   if(!["سفید","زرد"].includes(row.color))missing.push("رنگ خط");
+   if(!legacy&&!present(row.material))missing.push("قلم رنگ از انبار");
+   if(!positive(row.length_m))missing.push("طول هر خط");
+   if(!whole(row.line_count)||row.line_count>10000)missing.push("تعداد خط");
+   if(![15,20].includes(row.width_cm))missing.push("عرض ۱۵ یا ۲۰ سانتی‌متر");
+   if(row.marking_type!=="ممتد"&&(!positive(row.filled_parts)||!nonnegative(row.empty_parts)))missing.push("قسمت پر مثبت و قسمت خالی معتبر");
+   if([["start_lat",90],["end_lat",90],["start_lon",180],["end_lon",180]].some(([key,max])=>row[key]!=null&&Math.abs(row[key])>max))missing.push("مختصات جغرافیایی");
+  }
+  if(missing.length)errors.push("ردیف "+fa(index+1)+" — "+missing.join("، "));
+ }
+ if(legacy){
+  const materials=manual?manualMaterials:["white","yellow","thinner"];
+  for(const key of materials){
+   const [opening,received,consumed,returned]=["opening","received","consumed","returned"].map(name=>(manual?report[name]?.[key]:report[key+"_"+name])??0);
+   if(![opening,received,consumed,returned].every(nonnegative)||opening+received<consumed+returned)errors.push("مقدار یا مانده قلم "+({white:"سفید",yellow:"زرد",thinner:"تینر"}[key]||key)+" نامعتبر است.");
+   else if(manual)(report.balance??={})[key]=mRound(opening+received-consumed-returned);
+   else report[key+"_balance"]=mRound(opening+received-consumed-returned);
+  }
+ }
+ if(errors.length)throw Error(errors.join("\n"));
+}

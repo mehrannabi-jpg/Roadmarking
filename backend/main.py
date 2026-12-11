@@ -979,6 +979,162 @@ def work_response(db: Session, work: CrewWorkReport) -> dict:
     }
 
 
+def validate_work_report(kind: str, report: dict) -> None:
+    manual = kind == "manual"
+    fields = [("region", "منطقه"), ("supervisor" if manual else "supervisor_name", "ناظر")]
+    if not manual:
+        fields.append(("operator", "اپراتور"))
+    for key, label in fields:
+        if not isinstance(report.get(key), str) or not report[key].strip():
+            raise HTTPException(422, f"{label} را مشخص کنید")
+    try:
+        if manual:
+            parts = report["date"].replace("-", "/").split("/")
+            year, month, day = map(int, parts)
+            if not (1200 <= year <= 1600 and 1 <= month <= 12 and 1 <= day <= (31 if month <= 6 else 30)):
+                raise ValueError()
+        else:
+            date.fromisoformat(report["report_date"])
+    except (ValueError, KeyError, TypeError, AttributeError):
+        raise HTTPException(422, "تاریخ گزارش معتبر نیست") from None
+
+    def valid_number(value, minimum=0, integer=False):
+        return type(value) in (int, float) and minimum <= value < float("inf") and (not integer or value == int(value))
+
+    if manual and not valid_number(report.get("workers"), integer=True):
+        raise HTTPException(422, "تعداد کارگر را وارد کنید")
+    rows = report.get("operations" if manual else "items")
+    if not isinstance(rows, list) or not rows:
+        raise HTTPException(422, "حداقل یک ردیف عملیات ثبت کنید")
+    errors = []
+
+    def filled(row, key):
+        return isinstance(row.get(key), str) and bool(row[key].strip())
+
+    for index, row in enumerate(rows, 1):
+        problems = []
+        if not isinstance(row, dict):
+            errors.append(f"ردیف {index} نامعتبر است")
+            continue
+        if not filled(row, "address"):
+            problems.append("آدرس")
+        if manual:
+            if not filled(row, "pattern"):
+                problems.append("الگو")
+            hatch = row.get("hatch")
+            if hatch is not None:
+                widths = hatch.get("widths") if isinstance(hatch, dict) else None
+                strips = hatch.get("strips") if isinstance(hatch, dict) else None
+                if (not isinstance(widths, list) or not widths or not isinstance(strips, list)
+                    or not valid_number(hatch.get("length"), 0.000001)
+                    or any(not valid_number(value, 0.000001) for value in widths + strips)
+                    or len(strips) * .5 > hatch["length"]
+                    or hatch["length"] * sum(widths) / len(widths) < sum(strips) * .5):
+                    problems.append("ابعاد هاشور")
+            details = row.get("details")
+            if not isinstance(details, list) or not details:
+                problems.append("زیرردیف عملیات")
+            else:
+                for number, item in enumerate(details, 1):
+                    if (not isinstance(item, dict) or not filled(item, "component") or not filled(item, "color")
+                        or item.get("unit") not in ("عدد", "متر طول", "متر مربع")
+                        or not valid_number(item.get("count"), 1, integer=True)
+                        or (item.get("unit") != "عدد" and (
+                            not valid_number(item.get("length_m"), 0 if row.get("hatch") else 0.000001)
+                            or not valid_number(item.get("width_m"), 0.000001)
+                            or not valid_number(item.get("factor"), 0.000001)))):
+                        problems.append(f"زیرردیف {number} (عنوان، رنگ، تعداد یا ابعاد)")
+        else:
+            if not filled(row, "pay_method"):
+                problems.append("روش اجرا")
+            if not filled(row, "material"):
+                problems.append("قلم مصرفی")
+            if row.get("marking_type") not in ("ممتد", "منقطع", "کرکره‌ای"):
+                problems.append("نوع خط")
+            if row.get("color") not in ("سفید", "زرد") or row.get("width_cm") not in (15, 20):
+                problems.append("رنگ و عرض خط")
+            if not valid_number(row.get("length_m"), 0.000001) or not valid_number(row.get("line_count"), 1, integer=True) or row["line_count"] > 10000:
+                problems.append("طول یا تعداد خط")
+            if row.get("marking_type") != "ممتد" and (not valid_number(row.get("filled_parts"), 0.000001) or not valid_number(row.get("empty_parts"))):
+                problems.append("قسمت پر یا خالی خط")
+        if problems:
+            errors.append(f"ردیف {index} — " + "، ".join(problems))
+    if errors:
+        raise HTTPException(422, "\n".join(errors))
+
+
+def update_operation_totals(kind: str, report: dict) -> None:
+    if kind == "manual":
+        area = 0.0
+        for operation in report["operations"]:
+            for row in operation["details"]:
+                if row["unit"] == "عدد":
+                    row["total_m"] = row["area_m2"] = 0
+                elif operation.get("hatch") and row["component"] == "هاشور سرد":
+                    # The net cold area excludes the dual-component strips.
+                    hatch = operation["hatch"]
+                    row["total_m"] = row["length_m"]
+                    row["area_m2"] = round(hatch["length"] * sum(hatch["widths"]) / len(hatch["widths"]) - sum(hatch["strips"]) * .5, 6)
+                else:
+                    row["total_m"] = round(row["length_m"] * row["count"], 6)
+                    row["area_m2"] = round(row["total_m"] * row["width_m"] * row["factor"], 6)
+                area += row["area_m2"]
+        report["area"] = round(area, 6)
+    else:
+        for item in report["items"]:
+            filled, empty = (1, 0) if item["marking_type"] == "ممتد" else (item["filled_parts"], item["empty_parts"])
+            total = item["length_m"] * item["line_count"]
+            ratio = calculate_marking_ratio(filled, empty)
+            item.update(filled_parts=filled, empty_parts=empty, total_length_m=total,
+                        fill_ratio=ratio, effective_length_m=total * ratio)
+
+
+class TechnicalReportEdit(BaseModel):
+    report: dict
+
+
+@app.put("/api/warehouse/work-reports/{request_id}")
+def edit_work_report(request_id: str, payload: TechnicalReportEdit, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    if user.role not in ("technical", "admin"):
+        raise HTTPException(403, "ویرایش گزارش در اختیار دفتر فنی است")
+    claimed = db.scalar(update(CrewWorkReport).where(
+        CrewWorkReport.request_id == request_id,
+        CrewWorkReport.status.in_(("return_pending", "technical_pending", "approved")),
+    ).values(status=CrewWorkReport.status).returning(CrewWorkReport.request_id))
+    if claimed is None:
+        raise HTTPException(404, "گزارش آمادهٔ بررسی پیدا نشد")
+    work = db.get(CrewWorkReport, request_id)
+    report = dict(payload.report)
+    if report.get("technical_edited_at") != work.report.get("technical_edited_at"):
+        raise HTTPException(409, "این گزارش تغییر کرده است. گزارش را دوباره باز کنید")
+    validate_work_report(work.crew_type, report)
+    update_operation_totals(work.crew_type, report)
+    key = "crew" if work.crew_type == "manual" else "device_name"
+    destination = report.get(key)
+    if not isinstance(destination, str) or not destination.strip() or len(destination) > 120:
+        raise HTTPException(422, "نام اکیپ یا دستگاه معتبر نیست")
+    if destination != work.destination and db.scalar(select(WarehouseMovement.id).where(
+        WarehouseMovement.work_report_id == request_id,
+    ).limit(1)) is not None:
+        raise HTTPException(409, "مقصد به گردش ثبت‌شده انبار متصل است")
+    project_code = report.get("project_code") or ""
+    if not isinstance(project_code, str) or len(project_code) > 120:
+        raise HTTPException(422, "کد پروژه معتبر نیست")
+    report["project_code"] = project_code.strip()
+    work.destination = destination
+    report.update({name: work.report[name] for name in ("id", "report_no", "client_id", "created_at") if name in work.report})
+    report["owner_user_id"] = work.actor_id
+    report["work_flow"] = request_id
+    report["technical_edited_at"] = datetime.utcnow().isoformat()
+    report["technical_editor_id"] = user.id
+    if report.get("project_code") != work.report.get("project_code"):
+        db.execute(update(WarehouseMovement).where(WarehouseMovement.work_report_id == request_id)
+                   .values(project_code=report.get("project_code") or ""))
+    work.report = report
+    db.commit()
+    return work_response(db, work)
+
+
 @app.post("/api/warehouse/work-reports", status_code=201)
 def create_work_report(payload: WorkReportInput, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     if user.role not in ("admin", "operator", "manager", "supervisor"):
@@ -988,13 +1144,12 @@ def create_work_report(payload: WorkReportInput, user: User = Depends(get_curren
         if existing.actor_id != user.id:
             raise HTTPException(409, "شناسه گزارش تکراری است")
         return work_response(db, existing)
-    lines = payload.report.get("operations" if payload.crew_type == "manual" else "items")
-    if not isinstance(lines, list) or not lines:
-        raise HTTPException(422, "حداقل یک ردیف عملیات ثبت کنید")
+    validate_work_report(payload.crew_type, payload.report)
     names = {(item.material, item.packaging_type, item.unit_weight_kg) for item in payload.consumption}
     if len(names) != len(payload.consumption):
         raise HTTPException(422, "مصرف هر بسته‌بندی را در یک ردیف ثبت کنید")
     report = dict(payload.report)
+    update_operation_totals(payload.crew_type, report)
     source = "crew" if payload.crew_type == "manual" else "device_name"
     report[source] = payload.destination
     report["owner_user_id"] = user.id
@@ -1089,6 +1244,8 @@ def approve_work_report(
         CrewWorkReport.status.in_(("return_pending", "technical_pending"))).values(status="approved").returning(CrewWorkReport.request_id))
     if claimed is None:
         raise HTTPException(409, "گزارش هنوز آمادهٔ تأیید نیست یا قبلاً تأیید شده است")
+    work = db.get(CrewWorkReport, request_id)
+    validate_work_report(work.crew_type, work.report)
     pending = db.scalars(select(WarehouseMovement).where(
         WarehouseMovement.work_report_id == request_id,
         WarehouseMovement.kind == "returned",
@@ -1135,6 +1292,11 @@ def create_report(payload: ReportInput, user: User = Depends(get_current_user), 
             if user.role != "admin" and existing.owner_user_id != user.id:
                 raise HTTPException(status_code=409, detail="شناسه گزارش تکراری است")
             return existing
+    if not all(name.strip() for name in (payload.device_name, payload.region, payload.operator)):
+        raise HTTPException(422, "دستگاه، منطقه و اپراتور را مشخص کنید")
+    for number, item in enumerate(payload.items, 1):
+        if not item.address.strip() or item.length_m <= 0:
+            raise HTTPException(422, f"ردیف {number} — آدرس و طول خط را تکمیل کنید")
     # Each device has its own independent opening inventory.
     previous = db.scalar(select(Report).where(Report.device_name == payload.device_name.strip()).order_by(Report.created_at.desc(), Report.id.desc()).limit(1))
     white_opening = previous.white_balance if previous else 0.0
@@ -1142,9 +1304,14 @@ def create_report(payload: ReportInput, user: User = Depends(get_current_user), 
     thinner_opening = previous.thinner_balance if previous else 0.0
     if payload.white_consumed > white_opening + payload.white_received or payload.yellow_consumed > yellow_opening + payload.yellow_received or payload.thinner_consumed > thinner_opening + payload.thinner_received:
         raise HTTPException(status_code=422, detail="موجودی رنگ یا تینر کافی نیست؛ مصرف نباید از موجودی قبلی به‌علاوه دریافتی بیشتر باشد")
-    if any((item.filled_parts + item.empty_parts) <= 0 for item in payload.items):
-        raise HTTPException(status_code=422, detail="مجموع قسمت پر و خالی در هر ردیف باید بیشتر از صفر باشد")
-    ratios = [calculate_marking_ratio(item.filled_parts, item.empty_parts) for item in payload.items]
+    report = Report(client_id=payload.client_id, owner_user_id=user.id)
+    apply_legacy_report(db, report, payload, user.display_name, white_opening, yellow_opening, thinner_opening)
+    db.add(report)
+    db.commit()
+    db.refresh(report)
+    return report
+
+def apply_legacy_report(db, report, payload, default_supervisor, white_opening, yellow_opening, thinner_opening, *, preserve_project=False):
     normalized_parts = [(1.0, 0.0) if item.marking_type.strip() == "ممتد" else (item.filled_parts, item.empty_parts) for item in payload.items]
     if any((filled + empty) <= 0 for filled, empty in normalized_parts):
         raise HTTPException(status_code=422, detail="مجموع قسمت پر و خالی در هر ردیف باید بیشتر از صفر باشد")
@@ -1154,12 +1321,11 @@ def create_report(payload: ReportInput, user: User = Depends(get_current_user), 
     # Consumption is entered once by the supervisor in the report header.
     white_total = payload.white_consumed
     yellow_total = payload.yellow_consumed
-    report = Report(
-        client_id=payload.client_id, owner_user_id=user.id,
+    values = dict(
         report_date=payload.report_date, region=payload.region.strip(),
-        project_code=region_project(db, payload.region.strip(), (payload.project_code or "").strip()) or None,
+        project_code=((payload.project_code or "").strip() if preserve_project else region_project(db, payload.region.strip(), (payload.project_code or "").strip())) or None,
         device_name=payload.device_name.strip(), operator=payload.operator.strip(), assistant_operator=payload.assistant_operator.strip(),
-        supervisor_name=payload.supervisor_name.strip() or user.display_name,
+        supervisor_name=payload.supervisor_name.strip() or default_supervisor,
         white_opening=white_opening, white_received=payload.white_received,
         white_consumed=white_total, white_balance=white_opening + payload.white_received - white_total,
         yellow_opening=yellow_opening, yellow_received=payload.yellow_received,
@@ -1169,6 +1335,8 @@ def create_report(payload: ReportInput, user: User = Depends(get_current_user), 
         line_maintenance_team=payload.line_maintenance_team.strip(), line_maintenance_count=payload.line_maintenance_count,
         vehicle_passenger=payload.vehicle_passenger, vehicle_nissan=payload.vehicle_nissan,
     )
+    for key, value in values.items():
+        setattr(report, key, value)
     report.items = [ReportItem(
         address=item.address.strip(), marking_type=item.marking_type.strip(), pay_method=item.pay_method,
         material=item.material.strip(), primer=item.primer, lacquer=item.lacquer, glass_beads=item.glass_beads,
@@ -1182,10 +1350,46 @@ def create_report(payload: ReportInput, user: User = Depends(get_current_user), 
         filled_parts=parts[0], empty_parts=parts[1],
         fill_ratio=ratio, effective_length_m=effective,
     ) for item, parts, ratio, total, effective in zip(payload.items, normalized_parts, ratios, total_lengths, effective_lengths)]
-    db.add(report)
+
+
+@app.put("/api/reports/{report_id}", response_model=ReportOutput)
+def edit_legacy_report(report_id: int, payload: ReportInput, user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> Report:
+    if user.role not in ("technical", "admin"):
+        raise HTTPException(403, "ویرایش گزارش در اختیار دفتر فنی است")
+    # Keep historical device balances consistent after a correction.
+    if db.bind.dialect.name == "sqlite":
+        db.execute(update(Report).where(Report.id == report_id).values(report_date=Report.report_date))
+    report = db.get(Report, report_id)
+    if report is None:
+        raise HTTPException(404, "گزارش پیدا نشد")
+    old_device = report.device_name
+    devices = {old_device, payload.device_name.strip()}
+    if not all(name.strip() for name in (payload.device_name, payload.region, payload.operator, payload.supervisor_name)):
+        raise HTTPException(422, "دستگاه، منطقه، اپراتور و ناظر را مشخص کنید")
+    for number, item in enumerate(payload.items, 1):
+        if not item.address.strip() or not item.pay_method.strip() or item.length_m <= 0:
+            raise HTTPException(422, f"ردیف {number} — آدرس، روش اجرا یا طول خط را تکمیل کنید")
+    reports = list(db.scalars(select(Report).where(
+        Report.device_name.in_(devices),
+    ).order_by(Report.created_at, Report.id).with_for_update()).unique())
+    colors = ("white", "yellow", "thinner")
+    initial = {}
+    for previous in reports:
+        if previous.device_name not in initial:
+            initial[previous.device_name] = {c: getattr(previous, c + "_opening") for c in colors}
+    apply_legacy_report(db, report, payload, user.display_name, 0, 0, 0, preserve_project=True)
+    for row in reports:
+        opening = initial.setdefault(row.device_name, dict.fromkeys(colors, 0))
+        for color in colors:
+            end = opening[color] + getattr(row, color + "_received") - getattr(row, color + "_consumed")
+            if end < -0.000001:
+                raise HTTPException(422, f"اصلاح گزارش باعث کسری موجودی دستگاه {row.device_name} در گزارش {row.id} می‌شود")
+            setattr(row, color + "_opening", opening[color])
+            setattr(row, color + "_balance", max(0, end))
+            opening[color] = max(0, end)
     db.commit()
-    db.refresh(report)
     return report
+
 
 @app.get("/api/reports", response_model=list[ReportOutput])
 def list_reports(limit: int = Query(default=100, ge=1, le=500), offset: int = Query(default=0, ge=0), user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> list[Report]:
