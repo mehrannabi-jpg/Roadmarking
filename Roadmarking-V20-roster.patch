@@ -1,0 +1,134 @@
+diff --git a/backend/main.py b/backend/main.py
+index b04a392..0f72ca2 100644
+--- a/backend/main.py
++++ b/backend/main.py
+@@ -702 +702,2 @@ def report_people(_: User = Depends(get_current_user), db: Session = Depends(get
+-        User.active.is_(True), User.role.in_(("supervisor", "manager", "technical", "technical_lead", "admin"))
++        User.active.is_(True), User.archived_at.is_(None), User.registration_pending.is_(False),
++        User.role.in_(("supervisor", "manager", "technical", "technical_lead", "admin"))
+diff --git a/frontend/app.js b/frontend/app.js
+index 867ecd8..2d38396 100644
+--- a/frontend/app.js
++++ b/frontend/app.js
+@@ -72,0 +73,19 @@ async function loadReportPeople(){
++async function archiveReportAccount(id){
++ const response=await fetch(API_BASE+"/api/admin/users/"+id+"/archive",{
++  method:"POST",headers:authHeaders({"Content-Type":"application/json"}),body:"{}"
++ });
++ if(!response.ok)throw Error(apiSaveError(await response.json()));
++ peopleDirectory=peopleDirectory.filter(person=>person.id!==id);
++ assignAxialSupervisor();
++}
++function personNameKey(name){
++ return String(name??"").normalize("NFKC").replace(/[يى]/g,"ی").replace(/ك/g,"ک").replace(/[\s‌‍]+/g,"").toLowerCase();
++}
++function registeredPeople(role){
++ const people=new Map();
++ for(const person of peopleDirectory){
++  const key=personNameKey(person.name);
++  if(person.role===role&&key&&!people.has(key))people.set(key,person);
++ }
++ return [...people.values()];
++}
+@@ -74,4 +93 @@ function assignAxialSupervisor(){
+- const input=document.getElementById("supervisor"),user=currentUser();
+- if(!input.dataset.originalOptions)input.dataset.originalOptions=input.innerHTML;
+- input.innerHTML=input.dataset.originalOptions;
+- input.disabled=false;
++ const input=document.getElementById("supervisor"),user=currentUser(),previous=input.value;
+@@ -81,2 +97 @@ function assignAxialSupervisor(){
+- }else if(user?.role==="admin"&&peopleDirectory.some(person=>person.role==="supervisor")){
+-  input.replaceChildren(new Option("انتخاب ناظر",""),...peopleDirectory.filter(person=>person.role==="supervisor").map(person=>new Option(person.name,person.name)));
++  return;
+@@ -83,0 +99,4 @@ function assignAxialSupervisor(){
++ input.disabled=false;
++ input.replaceChildren(new Option("انتخاب ناظر",""),
++  ...registeredPeople("supervisor").map(person=>new Option(person.name,person.name)));
++ if([...input.options].some(option=>option.value===previous))input.value=previous;
+diff --git a/frontend/index.html b/frontend/index.html
+index ed1cc89..4a44f85 100644
+--- a/frontend/index.html
++++ b/frontend/index.html
+@@ -55 +55 @@
+-      <label>نام ناظر<select id="supervisor" required><option value="">انتخاب ناظر</option><option>میلاد رحمت پور</option><option>علی دباغی پور</option><option>مهدی فراهانی</option><option>همایون کشاورز</option><option>رسول حیدری</option><option>مهرداد نبی زاده</option><option>محمد ملکی</option><option>سامان نادی</option><option>محمد رحمت پور</option></select></label>
++      <label>نام ناظر<select id="supervisor" required><option value="">انتخاب ناظر</option></select></label>
+diff --git a/frontend/manual.js b/frontend/manual.js
+index c7b234b..18aa101 100644
+--- a/frontend/manual.js
++++ b/frontend/manual.js
+@@ -2 +1,0 @@
+-const manualCrews=["پرویز عطاپور","محمد خزلی","مسعود دهقان","میثم بیات","مجید جعفری","حمید خزلی","رضا عبدالملکی","محمد باباخان"];
+@@ -62,5 +61,3 @@ function initManual(){
+- const f=mEl("form");const header=mEl("div","manual-grid");const crew=mSelect([...new Set([...manualCrews,...(payRead().extraCrews||[])])],"انتخاب اکیپ"),region=mSelect(Array.from(document.getElementById("region").options).map(o=>o.value).filter(Boolean),"انتخاب منطقه"),supervisor=mSelect(Array.from(document.getElementById("supervisor").options).map(o=>o.value).filter(Boolean),"انتخاب ناظر");
+- const supervisors=peopleDirectory.filter(person=>person.role==="supervisor");
+- if(supervisors.length||user.role==="manager"){
+-  supervisor.replaceChildren(new Option("انتخاب ناظر",""),...supervisors.map(person=>new Option(person.name,String(person.id))));
+- }
++ const f=mEl("form");const header=mEl("div","manual-grid");const crew=mSelect(registeredPeople("manager").map(person=>person.name),"انتخاب اکیپ"),region=mSelect(Array.from(document.getElementById("region").options).map(o=>o.value).filter(Boolean),"انتخاب منطقه"),supervisor=mSelect([],"انتخاب ناظر");
++ const supervisors=registeredPeople("supervisor");
++ supervisor.append(...supervisors.map(person=>new Option(person.name,String(person.id))));
+@@ -152 +149 @@ function initManual(){
+- const filter=mSelect(["همه اکیپ‌ها",...new Set([...manualCrews,...(payRead().extraCrews||[])])]);filter.value="همه اکیپ‌ها";filter.onchange=()=>render();const search=mEl("input");search.type="search";search.placeholder="نام اکیپ، تاریخ یا شماره گزارش";search.oninput=()=>render();
++ const filter=mSelect(["همه اکیپ‌ها",...registeredPeople("manager").map(person=>person.name)]);filter.value="همه اکیپ‌ها";filter.onchange=()=>render();const search=mEl("input");search.type="search";search.placeholder="نام اکیپ، تاریخ یا شماره گزارش";search.oninput=()=>render();
+@@ -157 +154 @@ function initManual(){
+- function edit(r){editingId=r.id;crew.value=r.crew;region.value=r.region;supervisor.value=r.supervisor_id?String(r.supervisor_id):r.supervisor;date.value=r.date;workers.value=r.workers?String(r.workers):"";car.checked=!!r.car;operationRows.replaceChildren();for(const o of r.operations)operation(o);refresh();refreshWarehouseStock();save.textContent="✓ ذخیره تغییرات گزارش";cancel.hidden=false;showWorkspaceTab("entry");panel.scrollIntoView({behavior:"smooth"});}
++ function edit(r){editingId=r.id;crew.value=r.crew;region.value=r.region;supervisor.value=String(supervisors.find(person=>person.id===r.supervisor_id||person.name===r.supervisor)?.id??"");date.value=r.date;workers.value=r.workers?String(r.workers):"";car.checked=!!r.car;operationRows.replaceChildren();for(const o of r.operations)operation(o);refresh();refreshWarehouseStock();save.textContent="✓ ذخیره تغییرات گزارش";cancel.hidden=false;showWorkspaceTab("entry");panel.scrollIntoView({behavior:"smooth"});}
+diff --git a/frontend/sw.js b/frontend/sw.js
+index 70f3e4f..903b13a 100644
+--- a/frontend/sw.js
++++ b/frontend/sw.js
+@@ -1 +1 @@
+-const CACHE_NAME="roadmarking-offline-v20-report-catalog";const FILES=["./","./index.html","./styles.css","./config.js","./v8.js","./manual.js","./technical.js","./warehouse.js","./app.js","./manifest.webmanifest","./roadmarking-logo-192.png","./roadmarking-logo-512.png"];
++const CACHE_NAME="roadmarking-offline-v20-registered-roster";const FILES=["./","./index.html","./styles.css","./config.js","./v8.js","./manual.js","./technical.js","./warehouse.js","./app.js","./manifest.webmanifest","./roadmarking-logo-192.png","./roadmarking-logo-512.png"];
+diff --git a/frontend/technical.js b/frontend/technical.js
+index 080229a..a9c29aa 100644
+--- a/frontend/technical.js
++++ b/frontend/technical.js
+@@ -246 +246 @@ function renderManualSupplements(panel){
+-function wageSettings(){const s=payRead();s.supervisors??={};s.manualBasis??={};s.manualSupplements=manualSupplements();s.maintenanceBasis??={};s.extraCrews??=[];s.manualModes??={};return s;}
++function wageSettings(){const s=payRead();s.supervisors??={};s.manualBasis??={};s.manualSupplements=manualSupplements();s.maintenanceBasis??={};s.manualModes??={};return s;}
+@@ -260 +260 @@ function renderWageSettings(panel,entries){
+- const crewBox=mEl("div","manual-block"),list=mEl("div"),newCrew=mEl("input");newCrew.placeholder="نام اکیپ جدید";const add=mButton("افزودن اکیپ",()=>{const name=newCrew.value.trim();if(!name){showSaveFeedback("نام اکیپ جدید را وارد کنید.",true);return;}if(s.extraCrews.includes(name)||manualCrews.includes(name)){showSaveFeedback("این اکیپ قبلاً اضافه شده است.",true);return;}s.extraCrews.push(name);showSaveFeedback("اکیپ اضافه شد. برای نگهداری، مبانی را ذخیره کنید.");drawCrews();newCrew.value="";});
++ const crewBox=mEl("section","manual-block"),list=mEl("div");
+@@ -262,2 +262,4 @@ function renderWageSettings(panel,entries){
+-  list.replaceChildren(mEl("p",null,manualCrews.join("، ")));
+-  for(const name of s.extraCrews){
++  list.replaceChildren();
++  const accounts=peopleDirectory.filter(person=>["manager","supervisor"].includes(person.role));
++  if(!accounts.length)list.append(mEl("p","hint","اکیپ یا ناظر فعالی ثبت نشده است."));
++  for(const person of accounts){
+@@ -265,3 +267,8 @@ function renderWageSettings(panel,entries){
+-   row.append(mEl("span",null,name),mButton("حذف",()=>{
+-    s.extraCrews=s.extraCrews.filter(crew=>crew!==name);drawCrews();
+-    showSaveFeedback("برای ثبت حذف، مبانی را ذخیره کنید.");
++   const label=person.role==="manager"?"اکیپ":"ناظر";
++   row.append(mEl("span",null,label+" · "+person.name),mButton("حذف "+label,async event=>{
++    if(!confirm("حساب «"+person.name+"» از دسترسی خارج شود؟ سوابق گزارش‌ها حفظ می‌شوند."))return;
++    const button=event.currentTarget;button.disabled=true;
++    try{
++     await archiveReportAccount(person.id);
++     drawCrews();showSaveFeedback(label+" از فهرست حذف شد.");
++    }catch(error){showSaveFeedback(error.message,true);button.disabled=false;}
+@@ -271 +278 @@ function renderWageSettings(panel,entries){
+- drawCrews();crewBox.append(mEl("h3",null,"فهرست اکیپ‌های دستی"),list,newCrew,add);form.append(crewBox);
++ drawCrews();crewBox.append(mEl("h3",null,"اکیپ‌ها و ناظرهای ثبت‌شده"),list);panel.append(crewBox);
+@@ -273 +280 @@ function renderWageSettings(panel,entries){
+- const names=new Set(Array.from(document.getElementById("supervisor").options).map(option=>option.value).filter(Boolean));
++ const names=new Set(registeredPeople("supervisor").map(person=>person.name));
+@@ -305 +311,0 @@ function renderWageSettings(panel,entries){
+-  latest.extraCrews=s.extraCrews;
+diff --git a/frontend/v8.js b/frontend/v8.js
+index c678600..7682f45 100644
+--- a/frontend/v8.js
++++ b/frontend/v8.js
+@@ -115 +115,2 @@ function userAccessCard(user){
+-   await loadUsers();
++   await Promise.all([loadUsers(),loadReportPeople().catch(()=>{})]);
++   assignAxialSupervisor();
+diff --git a/frontend/warehouse.js b/frontend/warehouse.js
+index ba978ea..e69f36e 100644
+--- a/frontend/warehouse.js
++++ b/frontend/warehouse.js
+@@ -193 +193 @@ function renderWarehouse(initial={}){
+-  const names=type.value==="manual"?[...new Set([...manualCrews,...(payRead().extraCrews||[]),...peopleDirectory.filter(person=>person.role==="manager").map(person=>person.name)])]:Array.from(document.getElementById("device-name").options,o=>o.value).filter(Boolean);
++  const names=type.value==="manual"?registeredPeople("manager").map(person=>person.name):Array.from(document.getElementById("device-name").options,o=>o.value).filter(Boolean);
