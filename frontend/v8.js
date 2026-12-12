@@ -42,8 +42,8 @@ async function loadUsers(){
   const users=await response.json();
   if(!isCurrent())return;
   box.replaceChildren();
-  const pending=users.filter(user=>user.registration_pending);
-  const existing=users.filter(user=>!user.registration_pending);
+  const pending=users.filter(user=>!user.archived_at&&user.registration_pending);
+  const existing=users.filter(user=>!user.archived_at&&!user.registration_pending);
   status.textContent=fa(pending.length)+" درخواست در انتظار تأیید";
   for(const [title,group,empty] of [
    ["درخواست‌های ثبت‌نام",pending,"درخواست جدیدی برای تأیید وجود ندارد."],
@@ -104,22 +104,27 @@ function userAccessCard(user){
  const actions=mEl("div","user-access-actions");
  const checked=inputs=>inputs.filter(input=>input.checked).map(input=>input.value);
  const settings=()=>({role:select.value,report_scope:scope.value||null,workspace_access:checked(modeInputs),permissions:checked(permissionInputs)});
- async function save(payload){
+ async function save(payload,archive=false){
   for(const button of actions.querySelectorAll("button"))button.disabled=true;
   notice.textContent="";
   try{
-   const response=await fetch(API_BASE+"/api/admin/users/"+user.id,{
+   const response=await fetch(API_BASE+"/api/admin/users/"+user.id+(archive?"/archive":""),{
     method:"POST",headers:authHeaders({"Content-Type":"application/json"}),body:JSON.stringify(payload)
    });
    if(!response.ok)throw Error(apiSaveError(await response.json()));
    await loadUsers();
-   showSaveFeedback(user.registration_pending&&payload.active?"ثبت‌نام تأیید شد و دسترسی‌ها ذخیره شدند.":"تنظیمات حساب ذخیره شد.");
+   showSaveFeedback(archive?"کاربر حذف شد.":user.registration_pending&&payload.active?"ثبت‌نام تأیید شد و دسترسی‌ها ذخیره شدند.":"تنظیمات حساب ذخیره شد.");
   }catch(error){notice.textContent=error.message;showSaveFeedback(error.message,true);}
   finally{for(const button of actions.querySelectorAll("button"))button.disabled=false;}
  }
  const approval=user.registration_pending?"تأیید ثبت‌نام و ذخیره دسترسی‌ها":user.active?"غیرفعال‌کردن حساب":"فعال‌کردن حساب";
  actions.append(mButton(approval,()=>save(user.active?{active:false}:{...settings(),active:true})));
  if(!user.registration_pending)actions.prepend(mButton("ذخیره نقش و دسترسی‌ها",()=>save(settings())));
+ const remove=mButton("حذف کاربر",()=>{
+  if(confirm("حساب «"+user.display_name+"» حذف شود؟ سوابق گزارش‌ها حفظ می‌شوند."))save({},true);
+ });
+ remove.classList.add("danger");
+ actions.append(remove);
  card.append(fields,actions,notice);
  return card;
 }
@@ -173,7 +178,7 @@ function makeXlsx(workbook){
    }).join("");
    return '<row r="'+(i+1)+'" ht="'+(i===0?24:19)+'" customHeight="1">'+cells+'</row>';
   }).join("");
-  files["xl/worksheets/sheet"+(index+1)+".xml"]='<worksheet xmlns="'+ns+'"><sheetViews><sheetView workbookViewId="0" rightToLeft="1"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>'+cols+'</cols><sheetData>'+body+'</sheetData>'+(summary?'':'<autoFilter ref="A1:'+col(width-1)+lastData+'"/>')+'</worksheet>';
+  files["xl/worksheets/sheet"+(index+1)+".xml"]='<worksheet xmlns="'+ns+'"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><sheetViews><sheetView workbookViewId="0" rightToLeft="1"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>'+cols+'</cols><sheetData>'+body+'</sheetData>'+(summary?'':'<autoFilter ref="A1:'+col(width-1)+lastData+'"/>')+'<pageMargins left="0.4" right="0.4" top="0.45" bottom="0.45" header="0.2" footer="0.2"/><pageSetup paperSize="9" orientation="portrait" fitToWidth="1" fitToHeight="0"/></worksheet>';
  });
  const parts=[],central=[];let offset=0,centralSize=0;const header=n=>{const b=new Uint8Array(n),d=new DataView(b.buffer);return {b,u16:(i,v)=>d.setUint16(i,v,true),u32:(i,v)=>d.setUint32(i,v>>>0,true)};};
  function crc(b){let c=-1;for(const x of b){c^=x;for(let k=0;k<8;k++)c=(c>>>1)^((c&1)?0xedb88320:0);}return (c^-1)>>>0;}
@@ -285,13 +290,69 @@ function showWorkspaceTab(tab,warehouseFilter){
  if(entry)entry.hidden=!manualEntry;if(reports){reports.hidden=!manualReports;if(manualReports)manual.refreshReports?.();}
  if(axialEntry)refreshAxialWarehouse();
  adminPanel.hidden=tab!=="admin";if(!adminPanel.hidden)loadUsers();
- document.getElementById("manual-account-creation").hidden=LOCAL_DEMO;
+ const creation=document.getElementById("manual-account-creation");
+ const addUser=document.getElementById("open-account-creation");
+ if(creation&&addUser){
+  addUser.hidden=creation.hidden=LOCAL_DEMO;
+  addUser.onclick=()=>{creation.open=true;document.getElementById("new-username").focus();};
+  creation.ontoggle=()=>addUser.setAttribute("aria-expanded",String(creation.open));
+ }
  const roleSelect=document.getElementById("new-role");
  if(![...roleSelect.options].some(option=>option.value==="technical_lead"))roleSelect.add(new Option(roleNames.technical_lead,"technical_lead"));
 }
 
+const portraitReportCss=`
+ @page{size:A4 portrait;margin:11mm}
+ *{box-sizing:border-box}
+ body{font-family:Tahoma,Arial,sans-serif;font-size:10pt;color:#182b30;direction:rtl;margin:0;padding:12px}
+ @media print{body{padding:0}}
+ h1,h2,h3,h4{break-after:avoid;color:#17474a}
+ h1,h2{font-size:15pt;margin:0 0 10px}
+ table{width:100%;border-collapse:collapse;table-layout:fixed;margin:8px 0}
+ thead{display:table-header-group}
+ th,td{border:1px solid #aebec1;padding:4px;text-align:right;font-size:8.5pt;overflow-wrap:anywhere;vertical-align:top}
+ th{background:#e8f1f0}
+ tr,.print-record,.sum{break-inside:avoid}
+ .meta,.stock,.print-record{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;margin:8px 0}
+ .meta div,.stock div,.sum,.print-record{border:1px solid #aebec1;padding:5px;overflow-wrap:anywhere}
+ .print-record>div{min-width:0;padding:2px 4px}
+ .print-record strong{display:block;color:#36585c;font-size:8pt}
+ .sum{font-weight:bold;margin:7px 0}
+`;
+function showPortraitReport(content,autoPrint=false){
+ const overlay=mEl("div","print-overlay"),toolbar=mEl("div","print-toolbar");
+ const frame=mEl("iframe","print-frame");frame.title="پیش‌نمایش چاپ A4 عمودی";
+ const print=mButton("چاپ / ذخیره PDF",()=>{
+  try{frame.contentWindow.focus();frame.contentWindow.print();}
+  catch{alert("چاپ در این دستگاه در دسترس نیست.");}
+ });
+ toolbar.append(mEl("strong",null,"پیش‌نمایش A4 عمودی"),print,mButton("بستن",()=>overlay.remove()));
+ const clone=content.cloneNode(true);clone.hidden=false;clone.removeAttribute("hidden");
+ clone.querySelectorAll("button,a").forEach(element=>element.remove());
+ for(const table of clone.querySelectorAll("table")){
+  const headings=Array.from(table.tHead?.rows[0]?.cells||[],cell=>cell.textContent);
+  if(headings.length<=8||!table.tBodies.length)continue;
+  const records=mEl("section");
+  for(const body of table.tBodies)for(const row of body.rows){
+   const record=mEl("div","print-record");
+   for(const [index,cell] of Array.from(row.cells).entries()){
+    const field=mEl("div");
+    field.append(mEl("strong",null,headings[index]||cell.dataset.label||""),document.createTextNode(cell.textContent));
+    record.append(field);
+   }
+   records.append(record);
+  }
+  if(records.childElementCount)table.replaceWith(records);
+ }
+ if(autoPrint)frame.addEventListener("load",()=>setTimeout(()=>{if(overlay.isConnected)print.click();},300),{once:true});
+ frame.srcdoc='<!doctype html><html dir="rtl" lang="fa"><head><meta charset="utf-8"><title>گزارش خط‌کشی</title><style>'+portraitReportCss+'</style></head><body>'+clone.outerHTML+'</body></html>';
+ overlay.append(toolbar,frame);document.body.append(overlay);
+}
 function previewManualReport(card,autoPrint=false){
- const overlay=document.createElement("div");overlay.className="print-overlay";const toolbar=document.createElement("div");toolbar.className="print-toolbar";const frame=document.createElement("iframe");frame.className="print-frame";const close=document.createElement("button"),print=document.createElement("button");close.textContent="بستن";print.textContent="چاپ / ذخیره PDF";close.onclick=()=>overlay.remove();print.onclick=()=>{try{frame.contentWindow.focus();frame.contentWindow.print();}catch{alert("چاپ در این دستگاه در دسترس نیست.");}};toolbar.append(print,close);overlay.append(toolbar,frame);document.body.append(overlay);const clone=card.cloneNode(true);clone.hidden=false;clone.removeAttribute("hidden");clone.querySelectorAll("button,a").forEach(e=>e.remove());if(autoPrint)frame.addEventListener('load',()=>setTimeout(()=>print.click(),300),{once:true});frame.srcdoc='<!doctype html><html dir="rtl" lang="fa"><meta charset="utf-8"><style>@page{size:A4 landscape;margin:12mm}body{font-family:Tahoma,Arial,sans-serif;font-size:12px}table{width:100%;border-collapse:collapse;margin:10px 0}th,td{border:1px solid #999;padding:6px;text-align:center}th{background:#e8eef5}tr{break-inside:avoid}h3,h4{color:#203044}</style><h2>گزارش عملیات خط‌کشی</h2>'+clone.outerHTML+'</html>';
+ const report=mEl("section");
+ report.append(mEl("h2",null,"گزارش عملیات خط‌کشی"),card.cloneNode(true));
+ report.lastElementChild.hidden=false;
+ showPortraitReport(report,autoPrint);
 }
 async function shareManualText(card){const clone=card.cloneNode(true);clone.querySelectorAll("button,a").forEach(e=>e.remove());const text=clone.innerText||clone.textContent;try{if(window.Capacitor?.isNativePlatform?.()&&window.Capacitor.Plugins?.Share)await window.Capacitor.Plugins.Share.share({title:"گزارش خط‌کشی",text});else if(navigator.share)await navigator.share({title:"گزارش خط‌کشی",text});else if(navigator.clipboard)await navigator.clipboard.writeText(text);else alert("اشتراک در این دستگاه در دسترس نیست.");}catch(e){alert(e.message||"اشتراک انجام نشد.");}}
 

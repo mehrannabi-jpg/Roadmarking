@@ -43,6 +43,7 @@ class User(Base):
     password_hash: Mapped[str] = mapped_column(String(300))
     role: Mapped[str] = mapped_column(String(20), default="operator")
     active: Mapped[bool] = mapped_column(default=True)
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     registration_pending: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
     workspace_access: Mapped[list | None] = mapped_column(JSON, nullable=True)
     permissions: Mapped[list | None] = mapped_column(JSON, nullable=True)
@@ -211,6 +212,8 @@ class WarehouseBalance(Base):
 Base.metadata.create_all(bind=engine)
 with engine.begin() as connection:
     user_columns = {column["name"] for column in inspect(connection).get_columns("users")}
+    if "archived_at" not in user_columns:
+        connection.execute(text("ALTER TABLE users ADD COLUMN archived_at TIMESTAMP"))
     if "registration_pending" not in user_columns:
         connection.execute(text("ALTER TABLE users ADD COLUMN registration_pending BOOLEAN NOT NULL DEFAULT false"))
     if "workspace_access" not in user_columns:
@@ -474,6 +477,7 @@ class UserOutput(BaseModel):
     display_name: str
     role: str
     active: bool
+    archived_at: datetime | None = None
     registration_pending: bool
     report_scope: Literal["own", "all"] | None = None
     workspace_access: list[Workspace] | None = None
@@ -591,7 +595,7 @@ def get_current_user(authorization: str | None = Header(default=None), db: Sessi
         if not hmac.compare_digest(signature, expected) or int(expiry_text) < int(datetime.utcnow().timestamp()):
             raise ValueError("invalid token")
         user = db.get(User, int(user_id_text))
-        if user is None or not user.active:
+        if user is None or not user.active or user.archived_at is not None:
             raise ValueError("inactive user")
         return user
     except (ValueError, TypeError, UnicodeDecodeError):
@@ -652,7 +656,7 @@ def login(payload: LoginInput, db: Session = Depends(get_db)) -> dict:
     user = db.scalar(select(User).where(User.username == name))
     if user is None:
         user = db.scalar(select(User).where(User.username == normalized_username(name)))
-    if user is None or not verify_password(payload.password, user.password_hash):
+    if user is None or user.archived_at is not None or not verify_password(payload.password, user.password_hash):
         raise HTTPException(status_code=401, detail="نام کاربری یا رمز عبور اشتباه است")
     if user.registration_pending:
         raise HTTPException(403, "ثبت‌نام در انتظار تأیید مدیر است")
@@ -705,6 +709,21 @@ def create_operator(payload: OperatorInput, _: User = Depends(require_admin), db
     db.commit()
     db.refresh(user)
     return user
+
+@app.post("/api/admin/users/{user_id}/archive", response_model=UserOutput)
+def archive_user(user_id: int, _: User = Depends(require_admin), db: Session = Depends(get_db)) -> User:
+    user = db.get(User, user_id)
+    if user is None:
+        raise HTTPException(404, "کاربر پیدا نشد")
+    if user.role == "admin":
+        raise HTTPException(403, "حساب مدیر اجرا قابل حذف نیست")
+    if user.archived_at is None:
+        user.archived_at = datetime.utcnow()
+        user.active = False
+        db.commit()
+        db.refresh(user)
+    return user
+
 
 @app.post("/api/admin/operators/{user_id}/deactivate", response_model=UserOutput)
 def deactivate_operator(user_id: int, _: User = Depends(require_admin), db: Session = Depends(get_db)) -> User:
@@ -1831,6 +1850,8 @@ def update_account(user_id: int, payload: AccountUpdate, admin: User = Depends(r
         raise HTTPException(status_code=404, detail="کاربر پیدا نشد")
     if account.role == "admin" and (payload.active is False or (payload.role is not None and payload.role != "admin")):
         raise HTTPException(status_code=400, detail="حساب مدیر قابل غیرفعال‌سازی یا تنزل نیست")
+    if account.archived_at is not None:
+        raise HTTPException(409, "این حساب حذف شده است")
     next_role = payload.role or account.role
     if "workspace_access" in payload.model_fields_set and next_role != "admin":
         if payload.workspace_access is not None and not set(payload.workspace_access).issubset(ROLE_WORKSPACES[next_role]):

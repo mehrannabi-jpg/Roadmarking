@@ -6,14 +6,14 @@
   <meta name="theme-color" content="#174a3a">
   <title>سامانه مدیریت خط‌کشی معابر | V20</title>
   <link rel="stylesheet" href="styles.css">
-  <link rel="icon" href="roadmarking-logo-192.png" type="image/jpeg">
+  <link rel="icon" href="roadmarking-logo-192.png" type="image/png">
   <link rel="manifest" href="manifest.webmanifest">
 </head>
 <body>
-<header class="topbar"><div class="brand"><img class="road-logo" src="roadmarking-logo-192.png" alt="لوگوی سامانه خط‌کشی"><div><h1>سامانه مدیریت خط‌کشی معابر</h1><p>ثبت عملیات و مدیریت مصرف رنگ</p></div></div><span class="badge">ثبت آفلاین + همگام‌سازی امن</span></header>
+<header class="topbar"><div class="brand"><img class="road-logo" src="roadmarking-logo-192.png" alt="لوگوی سامانه خط‌کشی"><div><h1>سامانه مدیریت خط‌کشی معابر</h1><p>ثبت عملیات و مدیریت مصرف رنگ</p></div></div></header>
 <main class="container">
 <section class="panel" id="login-panel">
-  <div class="login-art road-art"><img class="login-logo" src="roadmarking-logo-192.png" alt="لوگوی سامانه خط‌کشی"></div><p class="eyebrow">مدیریت عملیات میدانی</p><h2>ورود به سامانه</h2>
+  <div class="login-art road-art"><img class="login-logo" src="roadmarking-logo-192.png" alt="لوگوی سامانه خط‌کشی"></div><h2>ورود به سامانه</h2>
   <p class="hint">برای مشاهده گزارش‌های مرکزی و همگام‌سازی، با حساب کاربری خود وارد شوید. ورود اولیه نیازمند ارتباط با سرور است؛ پس از ورود، ثبت آفلاین در همان نشست ممکن است.</p>
   <form id="login-form" class="grid login-grid">
     <label class="crew-choice">محیط کاری<select id="crew-mode" required><option value="axial">اکیپ محوری</option><option value="manual">اکیپ دستی</option><option value="technical">دفتر فنی</option><option value="warehouse">انباردار</option></select></label>
@@ -28,10 +28,9 @@
 </section>
 <nav id="workspace-tabs" class="workspace-tabs" hidden aria-label="بخش‌های سامانه"><button type="button" data-tab="entry">ثبت عملیات</button><button type="button" data-tab="reports">گزارش‌ها</button><button type="button" data-tab="warehouse">انبار</button><button type="button" data-tab="admin" id="admin-tab" hidden>کاربران و دسترسی</button></nav>
 <section class="panel" id="admin-panel" hidden>
-  <div class="section-title"><h2>مدیریت کاربران</h2><button class="button secondary" id="refresh-users" type="button">به‌روزرسانی کاربران</button></div>
+  <div class="section-title"><h2>مدیریت کاربران</h2><button class="button secondary" id="refresh-users" type="button">به‌روزرسانی کاربران</button><button class="button primary" id="open-account-creation" type="button" aria-controls="manual-account-creation" aria-expanded="false">افزودن کاربر</button></div>
   <p id="user-list-status" class="hint" role="status"></p>
-  <div id="user-list"></div>
-  <details id="manual-account-creation"><summary>ساخت حساب توسط مدیر</summary>
+  <details id="manual-account-creation"><summary>مشخصات کاربر جدید</summary>
   <form id="operator-form" class="grid four">
     <label>نام کاربری<input id="new-username" required minlength="3" autocomplete="off"></label>
     <label>نام و نام خانوادگی<input id="new-display-name" required></label>
@@ -39,6 +38,7 @@
     <label>سطح دسترسی<select id="new-role"><option value="operator">اپراتور</option><option value="manager">مسئول خط‌کشی</option><option value="supervisor">ناظر</option><option value="warehouse">انبار</option><option value="viewer">مشاهده‌گر</option><option value="technical">دفتر فنی</option><option value="admin">مدیر</option></select></label><button class="button primary" type="submit">ساخت حساب کاربری</button>
   </form>
   <p id="operator-message" role="status"></p></details>
+  <div id="user-list"></div>
 </section>
 <div id="app-panels" hidden><div class="workspace-banner axial-banner"><div><span class="eyebrow">اکیپ محوری</span><h2>عملیات خط‌کشی محوری</h2><p>ثبت عملیات، مصرف و موجودی دستگاه</p></div><div class="road-symbol" aria-hidden="true">╎</div></div>
 <section class="panel">

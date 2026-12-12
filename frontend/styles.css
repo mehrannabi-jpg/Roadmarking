@@ -240,3 +240,48 @@ input[readonly]{background:#edf2f7;color:#33465a}input[type=checkbox]{width:22px
 .user-access-fields fieldset label{display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:8px}
 .user-access-fields fieldset input{width:auto;flex:none}
 .user-access-card .manual-alert:empty{display:none}
+
+@page { size: A4 portrait; margin: 11mm; }
+
+:root {
+ --surface: #f3f6f7;
+ --line: #d7e2e3;
+ --ink: #172f36;
+ --accent: #136b65;
+}
+body { background: var(--surface); color: var(--ink); }
+.topbar {
+ background: #102c34;
+ color: #fff;
+ border-bottom: 3px solid #31a398;
+ box-shadow: none;
+}
+.topbar .brand p { color: #d3e2e5; }
+.container { max-width: 1220px; }
+.panel {
+ border-color: var(--line);
+ box-shadow: 0 3px 14px #18383c0b;
+}
+.workspace-tabs,.technical-tabs,.warehouse-nav {
+ background: #e8f0f1;
+ border-color: var(--line);
+}
+.workspace-tabs button.active,.technical-tabs button.active,.button.primary {
+ background: var(--accent);
+ color: #fff;
+}
+.button.danger { background: #fff; color: #9c2c32; border: 1px solid #d5a5a8; }
+.button.danger:hover { background: #fdf0f0; }
+button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible {
+ outline: 2px solid #2b837c;
+ outline-offset: 3px;
+}
+#admin-panel .section-title { flex-wrap: wrap; }
+#manual-account-creation { margin-block: 12px; }
+#manual-account-creation form { margin-top: 12px; }
+.user-access-card { background: #fbfdfd; }
+.manual-block,.warehouse-table { scrollbar-color: #9ebdba transparent; }
+@media (max-width: 600px) {
+ .workspace-tabs button { padding-inline: .55rem; }
+ .print-toolbar { flex-wrap: wrap; }
+}

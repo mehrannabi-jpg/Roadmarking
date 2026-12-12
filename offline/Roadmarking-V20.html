@@ -94,6 +94,7 @@ input[readonly]{background:#edf2f7;color:#33465a}input[type=checkbox]{width:22px
 @media(max-width:800px){.operation-row{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:700px){.topbar{flex-direction:row;align-items:center;flex-wrap:wrap;padding:14px 12px;gap:8px}.brand{gap:9px}.road-logo{width:44px;height:44px}.badge{font-size:11px;padding:4px 8px}.container{padding:0 10px 24px;margin:12px auto}.panel{padding:14px;border-radius:14px}.workspace-banner{padding:13px;margin-bottom:12px}.workspace-banner h2{font-size:17px}.road-symbol,.crosswalk-symbol{width:44px;height:56px}.road-symbol{font-size:40px;line-height:52px}.grid.four,.manual-grid{gap:10px}.report-table{font-size:11px}.report-table td,.report-table th{padding:5px 2px}.operation-row{padding:10px}.button{font-size:13px}.manual-grid label{font-size:12px}}
 @media(max-width:360px){#login-panel{padding:15px}.manual-grid{grid-template-columns:1fr}.operation-row{grid-template-columns:1fr}.operation-row .wide,.operation-row .remove-row{grid-column:span 1}}
+@page{size:A4 portrait;margin:11mm}
 @media print{body{background:white}.topbar,.workspace-banner{box-shadow:none}.panel{box-shadow:none}}
 
 .manual-material-row{display:grid;grid-template-columns: minmax(0,2fr) repeat(4,minmax(0,1fr)) auto;gap:8px;align-items:end}.manual-material-row>*{min-width:0}.manual-material-row input{width:100%;padding:8px}.manual-material-row output{min-height:44px;padding:8px;background:#e5eee9;border-radius:8px}.manual-report-table{width:100%;border-collapse:collapse;font-size:12px;margin:10px 0;table-layout:fixed}.manual-report-table th,.manual-report-table td{border:1px solid #dce4ec;padding:7px;overflow-wrap:anywhere;text-align:center}.manual-report-table th{background:#263b50;color:white}.manual-report-table tbody tr:nth-child(even){background:#f1f5f8}.manual-report h4{margin:16px 0 5px;color:#263b50}.xlsx-download{display:inline-block;margin:10px 0}
@@ -239,6 +240,50 @@ input[readonly]{background:#edf2f7;color:#33465a}input[type=checkbox]{width:22px
 }
 .save-feedback[data-failed="true"] { background: #9f1239; }
 .technical-editor .manual-alert { white-space: pre-line; }
+
+
+:root {
+ --surface: #f3f6f7;
+ --line: #d7e2e3;
+ --ink: #172f36;
+ --accent: #136b65;
+}
+body { background: var(--surface); color: var(--ink); }
+.topbar {
+ background: #102c34;
+ color: #fff;
+ border-bottom: 3px solid #31a398;
+ box-shadow: none;
+}
+.topbar .brand p { color: #d3e2e5; }
+.container { max-width: 1220px; }
+.panel {
+ border-color: var(--line);
+ box-shadow: 0 3px 14px #18383c0b;
+}
+.workspace-tabs,.technical-tabs,.warehouse-nav {
+ background: #e8f0f1;
+ border-color: var(--line);
+}
+.workspace-tabs button.active,.technical-tabs button.active,.button.primary {
+ background: var(--accent);
+ color: #fff;
+}
+.button.danger { background: #fff; color: #9c2c32; border: 1px solid #d5a5a8; }
+.button.danger:hover { background: #fdf0f0; }
+button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible {
+ outline: 2px solid #2b837c;
+ outline-offset: 3px;
+}
+#admin-panel .section-title { flex-wrap: wrap; }
+#manual-account-creation { margin-block: 12px; }
+#manual-account-creation form { margin-top: 12px; }
+.user-access-card { background: #fbfdfd; }
+.manual-block,.warehouse-table { scrollbar-color: #9ebdba transparent; }
+@media (max-width: 600px) {
+ .workspace-tabs button { padding-inline: .55rem; }
+ .print-toolbar { flex-wrap: wrap; }
+}
 </style>
   <link rel="icon"  type="image/jpeg">
 </head>
@@ -402,7 +447,7 @@ function makeXlsx(workbook){
    }).join("");
    return '<row r="'+(i+1)+'" ht="'+(i===0?24:19)+'" customHeight="1">'+cells+'</row>';
   }).join("");
-  files["xl/worksheets/sheet"+(index+1)+".xml"]='<worksheet xmlns="'+ns+'"><sheetViews><sheetView workbookViewId="0" rightToLeft="1"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>'+cols+'</cols><sheetData>'+body+'</sheetData>'+(summary?'':'<autoFilter ref="A1:'+col(width-1)+lastData+'"/>')+'</worksheet>';
+  files["xl/worksheets/sheet"+(index+1)+".xml"]='<worksheet xmlns="'+ns+'"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><sheetViews><sheetView workbookViewId="0" rightToLeft="1"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>'+cols+'</cols><sheetData>'+body+'</sheetData>'+(summary?'':'<autoFilter ref="A1:'+col(width-1)+lastData+'"/>')+'<pageMargins left="0.4" right="0.4" top="0.45" bottom="0.45" header="0.2" footer="0.2"/><pageSetup paperSize="9" orientation="portrait" fitToWidth="1" fitToHeight="0"/></worksheet>';
  });
  const parts=[],central=[];let offset=0,centralSize=0;const header=n=>{const b=new Uint8Array(n),d=new DataView(b.buffer);return {b,u16:(i,v)=>d.setUint16(i,v,true),u32:(i,v)=>d.setUint32(i,v>>>0,true)};};
  function crc(b){let c=-1;for(const x of b){c^=x;for(let k=0;k<8;k++)c=(c>>>1)^((c&1)?0xedb88320:0);}return (c^-1)>>>0;}
@@ -434,8 +479,58 @@ nav.hidden=!u;const admin=!!u&&u.role==="admin";document.getElementById("admin-t
  if(u&&tab==="entry"&&crewMode()==="axial")refreshAxialWarehouse();
  const ap=document.getElementById("admin-panel");ap.hidden=!u||!admin||tab!=="admin";let notice=document.getElementById("demo-admin-notice");if(!notice){notice=document.createElement("p");notice.id="demo-admin-notice";notice.textContent="مدیریت واقعی حساب‌ها پس از اتصال به سرور فعال می‌شود.";ap.prepend(notice);}notice.hidden=!LOCAL_DEMO;document.getElementById("operator-form").hidden=LOCAL_DEMO;
 }
+const portraitReportCss=`
+ @page{size:A4 portrait;margin:11mm}
+ *{box-sizing:border-box}
+ body{font-family:Tahoma,Arial,sans-serif;font-size:10pt;color:#182b30;direction:rtl;margin:0;padding:12px}
+ @media print{body{padding:0}}
+ h1,h2,h3,h4{break-after:avoid;color:#17474a}
+ h1,h2{font-size:15pt;margin:0 0 10px}
+ table{width:100%;border-collapse:collapse;table-layout:fixed;margin:8px 0}
+ thead{display:table-header-group}
+ th,td{border:1px solid #aebec1;padding:4px;text-align:right;font-size:8.5pt;overflow-wrap:anywhere;vertical-align:top}
+ th{background:#e8f1f0}
+ tr,.print-record,.sum{break-inside:avoid}
+ .meta,.stock,.print-record{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;margin:8px 0}
+ .meta div,.stock div,.sum,.print-record{border:1px solid #aebec1;padding:5px;overflow-wrap:anywhere}
+ .print-record>div{min-width:0;padding:2px 4px}
+ .print-record strong{display:block;color:#36585c;font-size:8pt}
+ .sum{font-weight:bold;margin:7px 0}
+`;
+function showPortraitReport(content,autoPrint=false){
+ const overlay=mEl("div","print-overlay"),toolbar=mEl("div","print-toolbar");
+ const frame=mEl("iframe","print-frame");frame.title="پیش‌نمایش چاپ A4 عمودی";
+ const print=mButton("چاپ / ذخیره PDF",()=>{
+  try{frame.contentWindow.focus();frame.contentWindow.print();}
+  catch{alert("چاپ در این دستگاه در دسترس نیست.");}
+ });
+ toolbar.append(mEl("strong",null,"پیش‌نمایش A4 عمودی"),print,mButton("بستن",()=>overlay.remove()));
+ const clone=content.cloneNode(true);clone.hidden=false;clone.removeAttribute("hidden");
+ clone.querySelectorAll("button,a").forEach(element=>element.remove());
+ for(const table of clone.querySelectorAll("table")){
+  const headings=Array.from(table.tHead?.rows[0]?.cells||[],cell=>cell.textContent);
+  if(headings.length<=8||!table.tBodies.length)continue;
+  const records=mEl("section");
+  for(const body of table.tBodies)for(const row of body.rows){
+   const record=mEl("div","print-record");
+   for(const [index,cell] of Array.from(row.cells).entries()){
+    const field=mEl("div");
+    field.append(mEl("strong",null,headings[index]||cell.dataset.label||""),document.createTextNode(cell.textContent));
+    record.append(field);
+   }
+   records.append(record);
+  }
+  if(records.childElementCount)table.replaceWith(records);
+ }
+ if(autoPrint)frame.addEventListener("load",()=>setTimeout(()=>{if(overlay.isConnected)print.click();},300),{once:true});
+ frame.srcdoc='<!doctype html><html dir="rtl" lang="fa"><head><meta charset="utf-8"><title>گزارش خط‌کشی</title><style>'+portraitReportCss+'</style></head><body>'+clone.outerHTML;
+ overlay.append(toolbar,frame);document.body.append(overlay);
+}
 function previewManualReport(card,autoPrint=false){
- const overlay=document.createElement("div");overlay.className="print-overlay";const toolbar=document.createElement("div");toolbar.className="print-toolbar";const frame=document.createElement("iframe");frame.className="print-frame";const close=document.createElement("button"),print=document.createElement("button");close.textContent="بستن";print.textContent="چاپ / ذخیره PDF";close.onclick=()=>overlay.remove();print.onclick=()=>{try{frame.contentWindow.focus();frame.contentWindow.print();}catch{alert("چاپ در این دستگاه در دسترس نیست.");}};toolbar.append(print,close);overlay.append(toolbar,frame);document.body.append(overlay);const clone=card.cloneNode(true);clone.hidden=false;clone.removeAttribute("hidden");clone.querySelectorAll("button,a").forEach(e=>e.remove());if(autoPrint)frame.addEventListener('load',()=>setTimeout(()=>print.click(),300),{once:true});frame.srcdoc='<!doctype html><html dir="rtl" lang="fa"><meta charset="utf-8"><style>@page{size:A4 landscape;margin:12mm}body{font-family:Tahoma,Arial,sans-serif;font-size:12px}table{width:100%;border-collapse:collapse;margin:10px 0}th,td{border:1px solid #999;padding:6px;text-align:center}th{background:#e8eef5}tr{break-inside:avoid}h3,h4{color:#203044}</style><h2>گزارش عملیات خط‌کشی</h2>'+clone.outerHTML+'</html>';
+ const report=mEl("section");
+ report.append(mEl("h2",null,"گزارش عملیات خط‌کشی"),card.cloneNode(true));
+ report.lastElementChild.hidden=false;
+ showPortraitReport(report,autoPrint);
 }
 async function shareManualText(card){const clone=card.cloneNode(true);clone.querySelectorAll("button,a").forEach(e=>e.remove());const text=clone.innerText||clone.textContent;try{if(window.Capacitor?.isNativePlatform?.()&&window.Capacitor.Plugins?.Share)await window.Capacitor.Plugins.Share.share({title:"گزارش خط‌کشی",text});else if(navigator.share)await navigator.share({title:"گزارش خط‌کشی",text});else if(navigator.clipboard)await navigator.clipboard.writeText(text);else alert("اشتراک در این دستگاه در دسترس نیست.");}catch(e){alert(e.message||"اشتراک انجام نشد.");}}
 
@@ -2266,19 +2361,12 @@ function printReport(report,autoPrint){
  const colorLengths=colorEffectiveLengths(report.items),whiteAvg=averageConsumption(report.white_consumed,colorLengths.white),yellowAvg=averageConsumption(report.yellow_consumed,colorLengths.yellow);
  const gps=(lat,lon)=>lat!=null&&lon!=null?Number(lat).toFixed(6)+', '+Number(lon).toFixed(6):'—';
  const rowsHtml=(report.items||[]).map((item,i)=>{const {total,filled,empty,useful}=axialMarkingMeasure(item);return '<tr><td>'+fa(i+1)+'</td><td>'+escapeHtml(item.address)+'</td><td>'+fa(item.width_cm??15)+'</td><td>'+escapeHtml(item.color||'—')+'</td><td>'+escapeHtml(item.marking_type)+'</td><td>'+fa(item.line_count||1)+'</td><td>'+fa(item.length_m)+'</td><td>'+fa(total)+'</td><td>'+fa(filled)+'</td><td>'+fa(empty)+'</td><td>'+fa(useful)+'</td><td>'+gps(item.start_lat,item.start_lon)+'</td><td>'+gps(item.end_lat,item.end_lon)+'</td><td>'+escapeHtml(item.material||'—')+'</td><td>'+[item.primer?'پرایمر':'',item.lacquer?'لاک':'',item.glass_beads?'گلاسبید':''].filter(Boolean).join('، ')+'</td></tr>';}).join('');
- const doc='<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><title>گزارش خط‌کشی</title><style>@page{size:A4 landscape;margin:8mm}*{box-sizing:border-box}body{font-family:Tahoma,Arial,sans-serif;color:#17251e;font-size:10px;direction:rtl}h1{text-align:center;font-size:17px;margin:0 0 12px}.meta,.stock{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:8px 0}.meta div,.stock div{border:1px solid #bbb;padding:6px}.stock{grid-template-columns:repeat(4,1fr)}table{width:100%;border-collapse:collapse;margin:10px 0}th,td{border:1px solid #888;padding:4px 3px;text-align:center;font-size:9px}th{background:#e8eee9}.sum{font-weight:bold;border:1px solid #888;padding:7px;margin-top:7px}</style></head><body><h1>گزارش روزانه عملیات خط‌کشی معابر</h1>'+
+ const content=mEl("section");
+ content.innerHTML='<h1>گزارش روزانه عملیات خط‌کشی معابر</h1>'+
  '<div class="meta"><div>تاریخ: '+isoToJalali(report.report_date)+'</div><div>دستگاه: '+escapeHtml(report.device_name||'—')+'</div><div>منطقه: '+escapeHtml(report.region||'—')+'</div><div>کد پروژه: '+escapeHtml(projectCode(report))+'</div><div>اپراتور: '+escapeHtml(report.operator||'—')+'</div><div>کمک‌اپراتور: '+escapeHtml(report.assistant_operator||'—')+'</div><div>ناظر: '+escapeHtml(report.supervisor_name||'—')+'</div><div>اکیپ خط‌نگهدار: '+escapeHtml(report.line_maintenance_team||'—')+'</div><div>تعداد نفرات: '+fa(report.line_maintenance_count||0)+'</div><div>خودرو: '+(report.vehicle_passenger?'سواری ':'')+(report.vehicle_nissan?'نیسان':'')+'</div></div>'+
  '<div class="stock"><div>سفید؛ قبلی: '+fa(report.white_opening)+'</div><div>سفید؛ دریافتی: '+fa(report.white_received)+'</div><div>سفید؛ مصرف: '+fa(report.white_consumed)+'</div><div>سفید؛ مانده: '+fa(report.white_balance)+'</div><div>زرد؛ قبلی: '+fa(report.yellow_opening)+'</div><div>زرد؛ دریافتی: '+fa(report.yellow_received)+'</div><div>زرد؛ مصرف: '+fa(report.yellow_consumed)+'</div><div>زرد؛ مانده: '+fa(report.yellow_balance)+'</div><div>تینر؛ قبلی: '+fa(report.thinner_opening)+'</div><div>تینر؛ دریافتی: '+fa(report.thinner_received)+'</div><div>تینر؛ مصرف: '+fa(report.thinner_consumed)+'</div><div>تینر؛ مانده: '+fa(report.thinner_balance)+'</div></div>'+
- '<table><thead><tr><th>ردیف</th><th>آدرس</th><th>عرض</th><th>رنگ</th><th>نوع</th><th>تعداد</th><th>هر خط</th><th>مجموع</th><th>پر</th><th>خالی</th><th>مفید</th><th>GPS شروع</th><th>GPS پایان</th><th>قلم مصرفی</th><th>افزودنی‌ها</th></tr></thead><tbody>'+rowsHtml+'</tbody></table><div class="sum">جمع کل طول مفید: '+fa(effectiveTotal(report.items))+' متر</div><div class="sum">میانگین مصرف سفید: '+(whiteAvg===null?'—':fa(whiteAvg)+' گرم/متر')+' | میانگین مصرف زرد: '+(yellowAvg===null?'—':fa(yellowAvg)+' گرم/متر')+'</div>'+(report.paint_rates?.length?paintRatesTable(report.paint_rates).outerHTML:'')+'</body></html>';
- const overlay=document.createElement('div');overlay.className='print-overlay';
- const toolbar=document.createElement('div');toolbar.className='print-toolbar';
- const label=document.createElement('strong');label.textContent='پیش‌نمایش گزارش';
- const printBtn=document.createElement('button');printBtn.type='button';printBtn.textContent='چاپ / ذخیره PDF';
- const closeBtn=document.createElement('button');closeBtn.type='button';closeBtn.textContent='بازگشت به سامانه';
- toolbar.append(label,printBtn,closeBtn);const frame=document.createElement('iframe');frame.className='print-frame';frame.title='پیش‌نمایش چاپ گزارش';overlay.append(toolbar,frame);document.body.append(overlay);
- frame.srcdoc=doc;printBtn.addEventListener('click',()=>{try{frame.contentWindow.focus();frame.contentWindow.print();}catch(error){statusEl.textContent='چاپ در این مرورگر پشتیبانی نشد؛ از منوی مرورگر گزینه چاپ را انتخاب کنید.';}});
- closeBtn.addEventListener('click',()=>overlay.remove());
- if(autoPrint)frame.addEventListener('load',()=>setTimeout(()=>{try{frame.contentWindow.focus();frame.contentWindow.print();}catch(error){}},600),{once:true});
+ '<table><thead><tr><th>ردیف</th><th>آدرس</th><th>عرض</th><th>رنگ</th><th>نوع</th><th>تعداد</th><th>هر خط</th><th>مجموع</th><th>پر</th><th>خالی</th><th>مفید</th><th>GPS شروع</th><th>GPS پایان</th><th>قلم مصرفی</th><th>افزودنی‌ها</th></tr></thead><tbody>'+rowsHtml+'</tbody></table><div class="sum">جمع کل طول مفید: '+fa(effectiveTotal(report.items))+' متر</div><div class="sum">میانگین مصرف سفید: '+(whiteAvg===null?'—':fa(whiteAvg)+' گرم/متر')+' | میانگین مصرف زرد: '+(yellowAvg===null?'—':fa(yellowAvg)+' گرم/متر')+'</div>'+(report.paint_rates?.length?paintRatesTable(report.paint_rates).outerHTML:'');
+ showPortraitReport(content,autoPrint);
 }
 function filteredAxialReports(reports,remoteReports){
  const all=new Map(),key=r=>r.work_flow||r.client_id||(r.server_id?"s"+r.server_id:remoteReports.includes(r)?"s"+r.id:"l"+r.id);

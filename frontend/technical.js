@@ -201,19 +201,23 @@ function renderWageSettings(panel,entries){
  renderAxialWageRates(panel);
 }
 function manualPaintTariff(paint,unit,settings,rates=manualPaintRates()){
- const saved=rates.find(row=>row.paint===paint&&row.unit===unit);
+ const key=paint==="anti_slip"?"dual":paint;
+ const saved=rates.find(row=>row.paint===key&&row.unit===unit);
  if(saved)return saved.rate;
- const defaults={
-  dual:{"مترمربع":"dual","عدد":"dualWord"},
-  anti_slip:{"مترمربع":"antiSlip","عدد":"antiSlipWord"},
-  cold:{"مترمربع":"cold","عدد":"coldWord"}
- };
- return settings.manualBasis?.[defaults[paint]?.[unit]];
+ if(key==="dual"){
+  const old=rates.find(row=>row.paint==="anti_slip"&&row.unit===unit&&row.rate!=null);
+  const primary={"مترمربع":"dual","عدد":"dualWord"}[unit];
+  const alternate={"مترمربع":"antiSlip","عدد":"antiSlipWord"}[unit];
+  return settings.manualBasis?.[primary]??old?.rate??settings.manualBasis?.[alternate];
+ }
+ const field=key==="cold"?{"مترمربع":"cold","عدد":"coldWord"}[unit]:undefined;
+ return settings.manualBasis?.[field];
 }
 function renderManualPaintRates(panel){
  const form=mEl("form","manual-block"),grid=mEl("div","manual-grid"),list=mEl("div");
+ const types={...manualPaintLabels,dual:"دوجزئی و دوجزئی ضدسرخوردگی"};delete types.anti_slip;
  const paint=mEl("select"),unit=mSelect(manualPayUnits),rate=mInput(0,0,"0.01");
- for(const [key,name] of Object.entries(manualPaintLabels))paint.add(new Option(name,key));
+ for(const [key,name] of Object.entries(types))paint.add(new Option(name,key));
  const save=mEl("button","button primary","ذخیره تعرفه");save.type="submit";rate.required=true;
  function showRate(){
   rate.value=manualPaintTariff(paint.value,unit.value,wageSettings())??"";
@@ -230,11 +234,11 @@ function renderManualPaintRates(panel){
  }
  function draw(){
   const s=wageSettings(),rates=manualPaintRates();
-  const rows=Object.entries(manualPaintLabels).flatMap(([key,label])=>manualPayUnits.flatMap(basis=>{
+  const rows=Object.entries(types).flatMap(([key,label])=>manualPayUnits.flatMap(basis=>{
    const value=manualPaintTariff(key,basis,s,rates);
-   return value==null?[]:[{key,label,basis,value}];
+   return value==null?[]:[{key,label:key==="dual"&&basis==="عدد"?"کلمه دوجزئی و ضدسرخوردگی":label,basis,value}];
   }));
-  const table=manualTable(["نوع رنگ","واحد","نرخ (ریال)","اقدام"],rows.map(r=>[r.label,r.basis,r.value,""]));
+  const table=manualTable(["نوع رنگ","الگوی محاسبه","نرخ (ریال)","اقدام"],rows.map(r=>[r.label,r.basis,r.value,""]));
   rows.forEach((row,index)=>{
    const remove=mButton("حذف "+row.label+" / "+row.basis,async()=>{
     remove.disabled=true;
@@ -247,8 +251,11 @@ function renderManualPaintRates(panel){
  }
  paint.onchange=unit.onchange=showRate;
  form.onsubmit=event=>{event.preventDefault();update({paint:paint.value,unit:unit.value,rate:Number(rate.value)});};
- grid.append(mLabel("نوع رنگ",paint),mLabel("واحد دستمزد",unit),mLabel("نرخ به‌ازای واحد (ریال)",rate));
- form.append(mEl("h3",null,"تعرفه رنگ اکیپ دستی"),grid,save,list);
+ grid.append(mLabel("نوع رنگ",paint),mLabel("الگوی محاسبه",unit),mLabel("نرخ به‌ازای واحد (ریال)",rate));
+ const word=mButton("تعرفه کلمه دوجزئی",()=>{
+  paint.value="dual";unit.value="عدد";showRate();rate.focus();
+ });
+ form.append(mEl("h3",null,"مبنای دستمزد خط‌کشی دستی"),grid,save,word,list);
  showRate();draw();panel.append(form);
 }
 function renderManualLayouts(panel){
