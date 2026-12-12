@@ -121,6 +121,15 @@ class DualWageRate(Base):
     rate: Mapped[Decimal] = mapped_column(Numeric(18, 2))
 
 
+class OperationWageRate(Base):
+    __tablename__ = "operation_wage_rates"
+    workspace: Mapped[str] = mapped_column(String(10), primary_key=True)
+    operation: Mapped[str] = mapped_column(String(120), primary_key=True)
+    subpattern: Mapped[str] = mapped_column(String(120), primary_key=True)
+    unit: Mapped[str] = mapped_column(String(20))
+    rate: Mapped[Decimal] = mapped_column(Numeric(18, 2))
+
+
 class CrewWorkReport(Base):
     __tablename__ = "crew_work_reports"
     request_id: Mapped[str] = mapped_column(String(80), primary_key=True)
@@ -782,6 +791,11 @@ class DualWageRateInput(BaseModel):
     rate: Decimal = Field(ge=0, max_digits=18, decimal_places=2)
 
 
+class OperationWageRateInput(DualWageRateInput):
+    subpattern: str = Field(min_length=1, max_length=120)
+    unit: Literal["مترمربع", "متر طول", "عدد"]
+
+
 @app.get("/api/warehouse/dual-wage-rates")
 def list_dual_wage_rates(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     if user.role not in ("admin", "technical", "technical_lead"):
@@ -798,6 +812,28 @@ def set_dual_wage_rate(payload: DualWageRateInput, _: User = Depends(require_adm
     ))
     db.commit()
     return dict(workspace=payload.workspace, operation=payload.operation, rate=float(payload.rate))
+
+
+@app.get("/api/warehouse/operation-wage-rates")
+def list_operation_wage_rates(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    legacy = list_dual_wage_rates(user, db)
+    rows = db.scalars(select(OperationWageRate).order_by(
+        OperationWageRate.workspace, OperationWageRate.operation, OperationWageRate.subpattern
+    ))
+    return [dict(**row, subpattern="", unit="مترمربع") for row in legacy] + [
+        dict(workspace=row.workspace, operation=row.operation, subpattern=row.subpattern,
+             unit=row.unit, rate=float(row.rate)) for row in rows
+    ]
+
+
+@app.post("/api/warehouse/operation-wage-rates")
+def set_operation_wage_rate(payload: OperationWageRateInput, _: User = Depends(require_admin), db: Session = Depends(get_db)):
+    insert = sqlite_insert if db.bind.dialect.name == "sqlite" else postgres_insert
+    db.execute(insert(OperationWageRate).values(**payload.model_dump()).on_conflict_do_update(
+        index_elements=["workspace", "operation", "subpattern"], set_={"unit": payload.unit, "rate": payload.rate}
+    ))
+    db.commit()
+    return {**payload.model_dump(), "rate": float(payload.rate)}
 
 
 def region_project(db: Session, region: str | None, fallback: str = "") -> str:

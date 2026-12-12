@@ -318,7 +318,7 @@ function validateOperationReport(kind,report,{legacy=false}={}){
    }
   }else{
    if(!payTypes.includes(row.pay_method))missing.push("روش اجرا");
-   if(!["ممتد","منقطع","کرکره‌ای"].includes(row.marking_type))missing.push("نوع خط");
+   if(!axialMarkingTypes.includes(row.marking_type))missing.push("نوع خط");
    if(!["سفید","زرد"].includes(row.color))missing.push("رنگ خط");
    if(!legacy&&!present(row.material))missing.push("قلم رنگ از انبار");
    if(!positive(row.length_m))missing.push("طول هر خط");

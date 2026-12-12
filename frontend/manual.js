@@ -3,6 +3,15 @@ const manualCrews=["پرویز عطاپور","محمد خزلی","مسعود د�
 const manualMaterials=["رنگ دوجزیی سفید","رنگ دوجزیی زرد","رنگ دوجزیی مسی","رنگ سرد سفید","رنگ سرد مسی","رنگ سرد زرد","رنگ سرد فیروزه‌ای","پودر هاردنر","شتاب‌دهنده","گلاسبید","چسب پهن","مخروطی","غلطک کوچک","غلطک بزرگ","لاک","پودر لاک","رنگ سرد مشکی","دستکش","ماسک"];
 const manualPatterns=["سرعت‌کاه","بلوک عابر پیاده","کانال","بستر سرد","بستر دوجزیی","دوجزیی ضد سرخوردگی","ایستگاه اتوبوس و تاکسی","کلمه","کلمه ضد سرخوردگی","فلش","هاشور سرد و دوجزیی","سرجزیره"];
 const manualSpeed=["فلش هشتی","قاب","محوری","مثلث توپر","کاهنده","کلمه","فلش جهت نما"];
+const manualCountComponents=["کلمه","کلمه ضد سرخوردگی","فلش","فلش جهت نما"];
+function manualSubpatterns(pattern){
+ if(pattern==="هاشور سرد و دوجزیی")return ["هاشور سرد","هاشور دوجزیی"];
+ if(pattern==="سرعت‌کاه")return manualSpeed;
+ if(pattern==="ایستگاه اتوبوس و تاکسی")return ["محوری","کلمه"];
+ if(pattern==="سرجزیره")return ["هاشور مثلث"];
+ return pattern?[pattern]:[];
+}
+
 const crewMode=()=>{const v=sessionStorage.getItem("roadmarking.crew.mode");return ["manual","technical","warehouse"].includes(v)?v:"axial";};
 const mEl=(tag,cls,txt)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(txt!==undefined)e.textContent=txt;return e;};
 const mSelect=(values,placeholder)=>{const e=mEl("select");if(placeholder)e.add(new Option(placeholder,""));values.forEach(v=>e.add(new Option(v,v)));e.required=true;return e;};
@@ -72,7 +81,7 @@ function initManual(){
  function total(){let n=0;for(const row of operationRows.querySelectorAll(".manual-detail"))n+=Number(row.dataset.area||0);sum.textContent="جمع کل سطح خط‌کشی: "+fa(mRound(n))+" متر مربع";}
  function detail(container,pattern,name,saved){
  const row=mEl("div","manual-line manual-detail"),grid=mEl("div","manual-grid");
- const isCount=["کلمه","کلمه ضد سرخوردگی","فلش","فلش جهت نما"].includes(name),isBlock=name==="بلوک عابر پیاده",isChannel=name==="کانال",isAxial=name==="محوری";
+ const isCount=manualCountComponents.includes(name),isBlock=name==="بلوک عابر پیاده",isChannel=name==="کانال",isAxial=name==="محوری";
  const triangle=name==="هاشور مثلث";const l=mInput(0),count=mInput(isCount?0:1,1,"1"),coef=mInput(triangle?.5:1),paint=mSelect([],"انتخاب رنگ مصرفی"),lacquer=mEl("input"),glass=mEl("input");
  let w=mInput(0);if(triangle){coef.readOnly=true;}if(isBlock){w=mInput(.5);w.readOnly=true;}else if(isChannel||isAxial){w=mSelect(Array.from({length:isChannel?21:41},(_,i)=>String((i+(isChannel?30:10))/100)),"عرض");for(const o of w.options)if(o.value)o.textContent=fa(Number(o.value)*100)+" سانتی‌متر";w.required=false;}
  paint.className="manual-color";paint.required=false;paint.dataset.family=/دوجزیی|ضد سرخوردگی/.test(pattern)?"دوجزیی":pattern.includes("سرد")?"سرد":"";lacquer.type="checkbox";lacquer.className="lacquer-check";glass.type="checkbox";glass.className="lacquer-check";
@@ -83,13 +92,13 @@ function initManual(){
  const countedDual=()=>isCount&&isDualManual({pattern},{color:paint.value,component:name});
  const updateCoating=()=>{
   lacquerLabel.hidden=!isDualManual({pattern},{color:paint.value,component:name})&&!lacquer.checked;
-  unitAreaLabel.hidden=!countedDual();
+  unitArea.required=countedDual();
   calc();
  };
  paint.onchange=updateCoating;paint.addEventListener("warehouse-color-options",updateCoating);
  grid.append(mLabel("نوع رنگ مصرفی",paint),lacquerLabel,mLabel("گلاسبید",glass));row.append(grid);container.append(row);
- const calc=()=>{const q=isCount?0:mRound(mNum(l)*mNum(count)),a=isCount?(countedDual()?mRound(mNum(count)*mNum(unitArea)):0):mRound(q*mNum(w)*(isBlock?1:mNum(coef)));linear.value=q?fa(q):"—";area.value=a?fa(a):"—";row.dataset.area=String(a);total();};[l,count,w,coef,unitArea].forEach(el=>{el.oninput=calc;el.onchange=calc;});
- row.collect=()=>({component:name,unit:isCount?"عدد":triangle?"متر مربع":"متر طول",length_m:isCount?0:mNum(l),count:mNum(count),width_m:isCount?0:mNum(w),factor:isCount||isBlock?1:mNum(coef),total_m:isCount?0:mRound(mNum(l)*mNum(count)),...(countedDual()?{unit_area_m2:mNum(unitArea)}:{}),area_m2:Number(row.dataset.area||0),lacquer:lacquer.checked,glass_beads:glass.checked,color:paint.value});
+ const calc=()=>{const q=isCount?0:mRound(mNum(l)*mNum(count)),a=isCount?mRound(mNum(count)*mNum(unitArea)):mRound(q*mNum(w)*(isBlock?1:mNum(coef)));linear.value=q?fa(q):"—";area.value=a?fa(a):"—";row.dataset.area=String(a);total();};[l,count,w,coef,unitArea].forEach(el=>{el.oninput=calc;el.onchange=calc;});
+ row.collect=()=>({component:name,unit:isCount?"عدد":triangle?"متر مربع":"متر طول",length_m:isCount?0:mNum(l),count:mNum(count),width_m:isCount?0:mNum(w),factor:isCount||isBlock?1:mNum(coef),total_m:isCount?0:mRound(mNum(l)*mNum(count)),...(isCount&&mNum(unitArea)>0?{unit_area_m2:mNum(unitArea)}:{}),area_m2:Number(row.dataset.area||0),lacquer:lacquer.checked,glass_beads:glass.checked,color:paint.value});
  refresh();if(saved){l.value=saved.length_m||"";count.value=saved.count||"";if(!isBlock){w.value=saved.width_m||"";if(w.tagName==="SELECT"&&!w.value&&saved.width_m){w.add(new Option(fa(saved.width_m*100)+" سانتی‌متر (قبلی)",String(saved.width_m)));w.value=String(saved.width_m);}}coef.value=triangle?.5:saved.factor||1;paint.dataset.savedColor=saved.color;refresh();paint.value=saved.color;lacquer.checked=!!saved.lacquer;glass.checked=!!saved.glass_beads;}updateCoating();
  }
  function hatch(container,saved){
@@ -110,7 +119,7 @@ function initManual(){
  length.oninput=calc;if(saved){length.value=saved.length;saved.widths.forEach(addWidth);(saved.strips||[]).forEach(addStrip);if(!saved.strips){addStrip();out.value="گزارش قدیمی: طول نوارها را دوباره وارد کنید.";}saved.paints.forEach(p=>addColor(p.kind,p.color,p.quantity));}else{addWidth();addColor("سرد");addColor("دوجزیی");}calc();
  }
  function operation(saved){const block=mEl("div","manual-block manual-operation"),g=mEl("div","manual-grid"),address=mEl("input"),pattern=mSelect(manualPatterns,"انتخاب الگو"),parts=mEl("div");address.required=true;g.append(mLabel("آدرس",address),mLabel("الگوی خط‌کشی",pattern));block.append(g,parts,mButton("حذف عملیات",()=>{block.remove();total();}));operationRows.append(block);
- function build(old){parts.replaceChildren();if(pattern.value==="هاشور سرد و دوجزیی"){hatch(parts,old?.hatch);return;}let names=pattern.value==="سرعت‌کاه"?manualSpeed:pattern.value==="ایستگاه اتوبوس و تاکسی"?["محوری","کلمه"]:pattern.value==="سرجزیره"?["هاشور مثلث"]:pattern.value?[pattern.value]:[];for(const name of names)detail(parts,pattern.value,name,old?.details.find(d=>d.component===name));total();}
+ function build(old){parts.replaceChildren();if(pattern.value==="هاشور سرد و دوجزیی"){hatch(parts,old?.hatch);return;}for(const name of manualSubpatterns(pattern.value))detail(parts,pattern.value,name,old?.details.find(d=>d.component===name));total();}
  pattern.onchange=()=>build();block.collect=()=>{const base={address:address.value.trim(),pattern:pattern.value};if(pattern.value==="هاشور سرد و دوجزیی")return {...base,...parts.firstElementChild.collect()};return {...base,details:Array.from(parts.children).map(e=>e.collect()).filter(d=>parts.children.length===1||d.color||(d.unit==="عدد"?d.count>0:d.length_m>0||d.width_m>0))};};if(saved){address.value=saved.address;pattern.value=saved.pattern;build(saved);}
  }
  ops.append(mEl("h3",null,"ردیف‌های عملیاتی"),operationRows,mButton("＋ افزودن عملیات",operation),sum);f.append(ops,status);const save=mEl("button","button primary save-report","✓ ثبت گزارش دستی");save.type="submit";const cancel=mButton("انصراف از ویرایش",()=>resetEdit());cancel.hidden=true;f.append(save,cancel);panel.append(f);root.append(panel);
