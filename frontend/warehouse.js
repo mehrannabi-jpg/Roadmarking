@@ -739,40 +739,100 @@ function quantityEntries(quantities){
   return {material,packaging_type,unit_weight_kg,quantity:Number(quantity)};
  });
 }
+function reportPaintFamily(material, fallback=""){
+ const group=warehouseGroup(material);
+ if(group!=="other")return group;
+ const label=(material?.name||"")+" "+fallback;
+ if(isDualCoating(label))return "dual";
+ if(label.includes("سرد"))return "cold";
+ if(label.includes("گرم"))return "hot";
+ return "other";
+}
 function paintRateRows(kind,report,catalog,consumption){
- const paints=new Map(catalog.map(item=>[item.name,item]));
- const totals={cold:{grams:0,length:0,area:0},dual:{grams:0,length:0,area:0}};
+ const paints=new Map(catalog.map(item=>[item.name||item.material,item]));
+ const totals={dual:{grams:null,length:0,area:0,missingWeight:false},cold:{grams:null,length:0,area:0,missingWeight:false}};
+ const axialFamily=item=>reportPaintFamily(paints.get(item.material)||{name:item.material},item.pay_method);
  for(const item of consumption){
-  const paint=paints.get(item.material),family=warehouseGroup(paint);
-
-  if(!totals[family])continue;
-  const multiplier=(item.unit_weight_kg??unitWeightKg(paint)??0)*1000;
-  totals[family].grams+=Number(item.quantity)*multiplier;
+  const paint=paints.get(item.material)||{name:item.material};
+  const row=totals[reportPaintFamily(paint)];
+  if(!row)continue;
+  const weight=totalWeightKg({...paint,unit_weight_kg:item.unit_weight_kg??paint.unit_weight_kg},item.quantity??item.consumed);
+  if(weight==null||!Number.isFinite(weight))row.missingWeight=true;
+  else row.grams=(row.grams??0)+weight*1000;
  }
  function add(family,length,area){
-  if(!totals[family])return;
-  totals[family].length+=Number(length)||0;
-  totals[family].area+=Number(area)||0;
+  const row=totals[family];
+  if(!row)return;
+  row.length+=Number(length)||0;
+  row.area+=Number(area)||0;
  }
  if(kind==="manual"){
   for(const operation of report.operations||[])for(const detail of operation.details||[]){
-   const family=operation.hatch?(detail.component?.includes("دوجزیی")?"dual":"cold"):warehouseGroup(paints.get(detail.color));
+   const family=operation.hatch?reportPaintFamily({name:detail.component}):
+    reportPaintFamily(paints.get(detail.color)||{name:detail.color},detail.component+" "+operation.pattern);
    add(family,detail.total_m,detail.area_m2);
   }
  }else{
-  for(const item of report.items||[]){
-   const length=axialMarkingMeasure(item).useful;
-   add(warehouseGroup(paints.get(item.material)),length,length*Number(item.width_cm)/100);
+  const items=report.items||[];
+  for(const item of items)add(axialFamily(item),axialMarkingMeasure(item).useful,0);
+  // Older axial reports record kilograms by white/yellow. Assign them only where the family is identifiable.
+  if(!consumption.length&&!report.work_flow&&!report.paint_rates?.length){
+   for(const [color,key] of [["سفید","white_consumed"],["زرد","yellow_consumed"]]){
+    const families=new Set(items.filter(item=>item.color===color).map(axialFamily));
+    const kg=Number(report[key]);
+    if(families.size===1&&report[key]!=null&&report[key]!==""&&Number.isFinite(kg)&&kg>=0){
+     const row=totals[[...families][0]];
+     if(row)row.grams=(row.grams??0)+kg*1000;
+    }else if(families.size>1||report[key]==null||report[key]===""){
+     for(const family of families)if(totals[family])totals[family].missingWeight=true;
+    }
+   }
   }
  }
- return Object.entries(totals).filter(([,row])=>row.length>0||row.area>0||row.grams>0).map(([family,row])=>({
-  family,grams:row.grams,length:row.length,area:row.area,perMeter:row.length&&row.grams?row.grams/row.length:null,perArea:row.area&&row.grams?row.grams/row.area:null
- }));
+ if(!consumption.length){
+  for(const saved of report.paint_rates||[]){
+   const row=totals[saved.family];
+   if(row&&Number(saved.grams)>0)row.grams=Number(saved.grams);
+  }
+ }
+ return Object.entries(totals).map(([family,row])=>{
+  const grams=row.missingWeight?null:row.grams;
+  return {family,grams,length:row.length,area:row.area,
+   perMeter:row.length>0&&grams!=null?grams/row.length:null,
+   perArea:row.area>0&&grams!=null?grams/row.area:null};
+ });
 }
-function paintRatesTable(rates){
- return manualTable(["نوع رنگ","مصرف (گرم)","طول مفید (متر)","سطح مفید (مترمربع)","گرم بر متر مفید","گرم بر مترمربع مفید"],rates.map(row=>[
-  warehouseGroups[row.family],row.grams,row.length,row.area,row.perMeter??"—",row.perArea??"—"
- ]));
+function reportPaintRates(kind,report,stock){
+ const entries=stock??centralWorkReports.find(work=>work.request_id===report.work_flow)?.stock??[];
+ const catalog=entries.map(({material,unit,category})=>({name:material,unit,category}));
+ return paintRateRows(kind,report,catalog,entries);
+}
+function reportPaintRateValues(kind,rates){
+ return rates.map(row=>[warehouseGroups[row.family],row.grams??"—",
+  kind==="manual"?row.area:row.length,(kind==="manual"?row.perArea:row.perMeter)??"—"]);
+}
+function reportPaintRateHeaders(kind){
+ return ["نوع رنگ","مصرف (گرم)",...(kind==="manual"?["سطح اجرا (مترمربع)","میانگین (گرم/مترمربع)"]:
+  ["طول مفید (متر)","میانگین (گرم/متر مفید)"])];
+}
+function reportPaintRatesTable(kind,report,stock){
+ const headers=reportPaintRateHeaders(kind),rows=reportPaintRateValues(kind,reportPaintRates(kind,report,stock));
+ const table=manualTable(headers,rows);
+ table.dataset.excelRows=JSON.stringify([headers,...rows]);
+ return table;
+}
+function paintRatesSheet(reports,defaultKind){
+ return {name:"میانگین مصرف رنگ",rows:[
+  ["شماره گزارش","کد پروژه","نوع اکیپ","نوع رنگ","مصرف (گرم)","کارکرد","واحد کارکرد","میانگین","واحد میانگین"],
+  ...reports.flatMap(entry=>{
+   const report=defaultKind?entry:entry.report,kind=defaultKind||entry.kind;
+   const manual=kind==="manual";
+   return reportPaintRateValues(kind,reportPaintRates(kind,report,entry.work?.stock)).map(([family,grams,measure,average])=>[
+    report.report_no||report.id,projectCode(report),manual?"دستی":"محوری",family,grams,measure,
+    manual?"مترمربع":"متر مفید",average,manual?"گرم/مترمربع":"گرم/متر مفید"
+   ]);
+  })
+ ]};
 }
 async function saveOperationWork(kind,report){
  const scope={crew_type:kind,destination:kind==="manual"?report.crew:report.device_name};
@@ -865,7 +925,7 @@ function workReportCard(work){
  const table=manualTable(headers,rows.map(row=>row.map((value,index)=>index>=7&&typeof value==="number"?weightNumber.format(value):value)));
  table.dataset.excelRows=JSON.stringify([headers,...rows]);
  card.append(mEl("h4",null,"اقلام گزارش و مانده پس از تأیید برگشتی"),table,
-  mEl("h4",null,"میانگین مصرف رنگ"),paintRatesTable(work.report.paint_rates||[]),reportSignatureTable(work.report));
+  mEl("h4",null,"میانگین مصرف رنگ"),reportPaintRatesTable(work.crew_type,work.report,work.stock),reportSignatureTable(work.report));
  return card;
 }
 function renderWorkReports(scope,data,reload){

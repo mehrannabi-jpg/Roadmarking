@@ -95,7 +95,7 @@ function reviewCard(entry){
  }
  const useful=entry.kind==="manual"?(r.operations||[]).flatMap(operation=>operation.details||[]).reduce((sum,item)=>sum+Number(item.total_m||0),0):effectiveTotal(r.items);
  card.append(mEl("strong",null,"جمع طول مفید خط‌کشی: "+fa(useful)+" متر"));
- if(!entry.deferSignatures)card.append(reportSignatureTable(r));
+ if(!entry.deferSignatures)card.append(mEl("h4",null,"میانگین مصرف رنگ"),reportPaintRatesTable(entry.kind,r,entry.work?.stock),reportSignatureTable(r));
  return card;
 }
 function renderTechnical(){
@@ -423,7 +423,7 @@ function editReviewFull(entry,list){
    recalculateOperationReport(entry.kind,report);
    validateOperationReport(entry.kind,report,{legacy:!work});
    if(work){
-    report.paint_rates=paintRateRows(entry.kind,report,work.stock,work.stock.map(item=>({...item,quantity:item.consumed})));
+    report.paint_rates=reportPaintRates(entry.kind,report,work.stock);
     const updated=await saveTechnicalWorkReport(work,report);
     centralWorkReports=centralWorkReports.map(row=>row.request_id===work.request_id?updated:row);
    }else{
@@ -492,6 +492,6 @@ async function exportTechnicalReports(entries,panel){
   }
  }
  try{
-  await saveXlsxFile([{name:"فهرست گزارش‌ها",rows:reports},{name:"عملیات محوری",rows:axial,totals:[4,7]},{name:"عملیات دستی",rows:manual,totals:[5,6]}],"technical-reports.xlsx",panel);
+  await saveXlsxFile([{name:"فهرست گزارش‌ها",rows:reports},{name:"عملیات محوری",rows:axial,totals:[4,7]},{name:"عملیات دستی",rows:manual,totals:[5,6]},paintRatesSheet(entries)],"technical-reports.xlsx",panel);
  }catch(error){alert(error.message);}
 }
