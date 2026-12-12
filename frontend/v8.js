@@ -19,61 +19,109 @@ function mountWorkspaceChoice(){
  choice.replaceChildren(...Object.entries(workspaceNames).map(([key,title])=>new Option(title,key)));
  choice.value=selected||"axial";
 }
+let usersLoadSequence=0;
 async function loadUsers(){
- const box=document.getElementById("user-list");if(!currentUser()||currentUser().role!=="admin")return;
- try{const r=await fetch(API_BASE+"/api/admin/operators",{headers:authHeaders()});if(!r.ok)throw Error("دریافت کاربران ناموفق بود");const users=await r.json();box.replaceChildren();
- for(const u of users){const row=document.createElement("div");row.style.cssText="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0";const name=document.createElement("span");name.textContent=u.display_name+" ("+u.username+") "+(u.registration_pending?"در انتظار تأیید":u.active?"فعال":"غیرفعال");row.append(name);
- const select=document.createElement("select");
- for(const [role,title] of Object.entries(roleNames))select.add(new Option(title,role));
- select.value=u.role;select.disabled=u.role==="admin";row.append(mLabel("نقش",select));
- const scope=mSelect([]);scope.required=false;
+ const box=document.getElementById("user-list"),status=document.getElementById("user-list-status");
+ const refresh=document.getElementById("refresh-users"),user=currentUser();
+ if(user?.role!=="admin")return;
+ if(LOCAL_DEMO||!API_BASE){
+  status.textContent="برای تأیید کاربران و تغییر دسترسی‌ها، با حساب مدیر اجرا وارد نسخه متصل به سرور شوید.";
+  return;
+ }
+ const sequence=++usersLoadSequence;
+ const sessionToken=token();
+ const isCurrent=()=>sequence===usersLoadSequence&&sessionToken===token();
+ refresh.disabled=true;
+ status.textContent="در حال دریافت کاربران…";
+ try{
+  const response=await fetch(API_BASE+"/api/admin/operators",{headers:authHeaders(),cache:"no-store"});
+  if(!response.ok){
+   if([401,403].includes(response.status))throw Error("برای مدیریت کاربران دوباره با حساب مدیر اجرا وارد شوید.");
+   throw Error("دریافت فهرست کاربران انجام نشد. دوباره به‌روزرسانی کنید.");
+  }
+  const users=await response.json();
+  if(!isCurrent())return;
+  box.replaceChildren();
+  const pending=users.filter(user=>user.registration_pending);
+  const existing=users.filter(user=>!user.registration_pending);
+  status.textContent=fa(pending.length)+" درخواست در انتظار تأیید";
+  for(const [title,group,empty] of [
+   ["درخواست‌های ثبت‌نام",pending,"درخواست جدیدی برای تأیید وجود ندارد."],
+   ["حساب‌های موجود",existing,"حساب دیگری وجود ندارد."]
+  ]){
+   const section=mEl("section","user-group");
+   section.append(mEl("h3",null,title));
+   if(!group.length)section.append(mEl("p","hint",empty));
+   for(const account of group)section.append(userAccessCard(account));
+   box.append(section);
+  }
+ }catch(error){if(isCurrent())status.textContent=error.message||"ارتباط با سرور برقرار نشد.";}
+ finally{if(isCurrent())refresh.disabled=false;}
+}
+
+function userAccessCard(user){
+ const card=mEl("article","user-access-card");
+ const header=mEl("div","section-title");
+ header.append(mEl("strong",null,user.display_name+" ("+user.username+")"),
+  mEl("span","hint",user.registration_pending?"در انتظار تأیید":user.active?"فعال":"غیرفعال"));
+ card.append(header);
+ if(user.role==="admin"){
+  card.append(mEl("p","hint","مدیر اجرا · دسترسی کامل"));
+  return card;
+ }
+ const select=mEl("select");
+ select.replaceChildren(...Object.entries(roleNames).map(([role,title])=>new Option(title,role)));
+ select.value=user.role;
+ const scope=mEl("select");
  scope.add(new Option("پیش‌فرض نقش",""));
  scope.add(new Option("فقط گزارش‌های خودش","own"));
  scope.add(new Option("همه گزارش‌ها","all"));
- scope.value=u.report_scope??"";
- const modes=mEl("fieldset");modes.append(mEl("legend",null,"محیط‌های مجاز"));
- const permissions=mEl("fieldset");permissions.append(mEl("legend",null,"اختیارات داخل محیط"));
- let inputs=[],permissionInputs=[];
- function syncOptions(){
-  modes.querySelectorAll("label").forEach(label=>label.remove());
-  inputs=roleWorkspaces[select.value].map(mode=>{
-   const input=mEl("input");input.type="checkbox";input.value=mode;
-   input.checked=select.value!==u.role||accountWorkspaces(u).includes(mode);
+ const modes=mEl("fieldset"),permissions=mEl("fieldset"),fields=mEl("div","user-access-fields");
+ let modeInputs=[],permissionInputs=[];
+ function choices(group,title,options,checked){
+  group.replaceChildren(mEl("legend",null,title));
+  return Object.entries(options).map(([key,label])=>{
+   const input=mEl("input");input.type="checkbox";input.value=key;input.checked=checked(key);
    input.disabled=select.value==="admin";
-   modes.append(mLabel(workspaceNames[mode],input));
+   group.append(mLabel(label,input));
    return input;
   });
-  permissions.querySelectorAll("label").forEach(label=>label.remove());
-  permissionInputs=Object.entries(rolePermissions[select.value]||{}).map(([key,title])=>{
-   const input=mEl("input");input.type="checkbox";input.value=key;
-   input.checked=select.value===u.role?accountCan(u,key):true;
-   permissions.append(mLabel(title,input));
-   return input;
-  });
-  permissions.hidden=!permissionInputs.length;
-  const own=["manager","supervisor"].includes(select.value);
-  scope.disabled=own||["admin","warehouse"].includes(select.value);
-  scope.value=own?"own":select.value===u.role?u.report_scope??"":"";
  }
- select.onchange=syncOptions;syncOptions();row.append(modes,permissions,mLabel("گزارش‌های قابل مشاهده",scope));
- const change=async payload=>{
+ function syncOptions(){
+  const role=select.value,unchanged=role===user.role;
+  const options=Object.fromEntries(roleWorkspaces[role].map(mode=>[mode,workspaceNames[mode]]));
+  modeInputs=choices(modes,"محیط‌های مجاز",options,mode=>!unchanged||accountWorkspaces(user).includes(mode));
+  permissionInputs=choices(permissions,"اختیارات داخل محیط",rolePermissions[role]||{},key=>!unchanged||accountCan(user,key));
+  permissions.hidden=!permissionInputs.length;
+  const own=["manager","supervisor"].includes(role);
+  scope.disabled=own||["admin","warehouse"].includes(role);
+  scope.value=own?"own":unchanged?user.report_scope??"":"";
+ }
+ select.onchange=syncOptions;syncOptions();
+ fields.append(mLabel("نقش کاربر",select),mLabel("گزارش‌های قابل مشاهده",scope),modes,permissions);
+ const notice=mEl("p","manual-alert");
+ notice.setAttribute("role","status");
+ const actions=mEl("div","user-access-actions");
+ const checked=inputs=>inputs.filter(input=>input.checked).map(input=>input.value);
+ const settings=()=>({role:select.value,report_scope:scope.value||null,workspace_access:checked(modeInputs),permissions:checked(permissionInputs)});
+ async function save(payload){
+  for(const button of actions.querySelectorAll("button"))button.disabled=true;
+  notice.textContent="";
   try{
-   const response=await fetch(API_BASE+"/api/admin/users/"+u.id,{method:"POST",headers:authHeaders({"Content-Type":"application/json"}),body:JSON.stringify(payload)});
+   const response=await fetch(API_BASE+"/api/admin/users/"+user.id,{
+    method:"POST",headers:authHeaders({"Content-Type":"application/json"}),body:JSON.stringify(payload)
+   });
    if(!response.ok)throw Error(apiSaveError(await response.json()));
-   await loadUsers();showSaveFeedback("تنظیمات حساب ذخیره شد.");return true;
-  }catch(error){showSaveFeedback(error.message,true);return false;}
- };
- const settings=()=>({role:select.value,report_scope:scope.value||null,workspace_access:inputs.filter(input=>input.checked).map(input=>input.value),permissions:permissionInputs.filter(input=>input.checked).map(input=>input.value)});
- const save=mButton("ذخیره دسترسی‌ها",async()=>{save.disabled=true;if(!await change(settings()))save.disabled=false;});
- const toggle=mButton(u.registration_pending?"تأیید ثبت‌نام":u.active?"غیرفعال":"فعال",async()=>{
-  toggle.disabled=true;
-  const payload=u.active?{active:false}:{...settings(),active:true};
-  if(!await change(payload))toggle.disabled=false;
- });
- save.disabled=toggle.disabled=u.role==="admin";
- row.append(save,toggle);box.append(row);}
-
- }catch(e){box.textContent=e.message;}
+   await loadUsers();
+   showSaveFeedback(user.registration_pending&&payload.active?"ثبت‌نام تأیید شد و دسترسی‌ها ذخیره شدند.":"تنظیمات حساب ذخیره شد.");
+  }catch(error){notice.textContent=error.message;showSaveFeedback(error.message,true);}
+  finally{for(const button of actions.querySelectorAll("button"))button.disabled=false;}
+ }
+ const approval=user.registration_pending?"تأیید ثبت‌نام و ذخیره دسترسی‌ها":user.active?"غیرفعال‌کردن حساب":"فعال‌کردن حساب";
+ actions.append(mButton(approval,()=>save(user.active?{active:false}:{...settings(),active:true})));
+ if(!user.registration_pending)actions.prepend(mButton("ذخیره نقش و دسترسی‌ها",()=>save(settings())));
+ card.append(fields,actions,notice);
+ return card;
 }
 function chooseMapPoint(row,kind){
  const overlay=document.createElement("div");overlay.style.cssText="position:fixed;inset:0;background:white;z-index:9999;display:flex;flex-direction:column;padding:10px;gap:8px;overflow:auto";document.body.append(overlay);
@@ -163,6 +211,10 @@ function showWorkspaceTab(tab,warehouseFilter){
  const user=currentUser(),nav=document.getElementById("workspace-tabs");
  if(!nav)return;
  const role=user?.role,admin=role==="admin",warehouseOnly=role==="warehouse",tech=technicalRole(role);
+ const userManagement=document.getElementById("open-user-management");
+ userManagement.hidden=!admin;
+ userManagement.onclick=()=>showWorkspaceTab("admin");
+ document.getElementById("refresh-users").onclick=loadUsers;
  const modes=accountWorkspaces(user);
  const mode=modes.includes(crewMode())?crewMode():modes[0];
  let moduleNav=document.getElementById("execution-workspaces");
@@ -232,8 +284,8 @@ function showWorkspaceTab(tab,warehouseFilter){
  const entry=manual.querySelector(".manual-entry-panel"),reports=manual.querySelector(".manual-reports-panel");
  if(entry)entry.hidden=!manualEntry;if(reports){reports.hidden=!manualReports;if(manualReports)manual.refreshReports?.();}
  if(axialEntry)refreshAxialWarehouse();
- adminPanel.hidden=tab!=="admin";if(!adminPanel.hidden&&!LOCAL_DEMO)loadUsers();
- document.getElementById("operator-form").hidden=LOCAL_DEMO;
+ adminPanel.hidden=tab!=="admin";if(!adminPanel.hidden)loadUsers();
+ document.getElementById("manual-account-creation").hidden=LOCAL_DEMO;
  const roleSelect=document.getElementById("new-role");
  if(![...roleSelect.options].some(option=>option.value==="technical_lead"))roleSelect.add(new Option(roleNames.technical_lead,"technical_lead"));
 }

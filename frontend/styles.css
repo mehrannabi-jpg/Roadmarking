@@ -231,3 +231,12 @@ input[readonly]{background:#edf2f7;color:#33465a}input[type=checkbox]{width:22px
 }
 .save-feedback[data-failed="true"] { background: #9f1239; }
 .technical-editor .manual-alert { white-space: pre-line; }
+
+.session-actions,.user-access-actions{display:flex;flex-wrap:wrap;gap:8px}
+.user-group{margin-block:16px}
+.user-access-card{border:1px solid var(--line);border-radius:12px;padding:12px;margin-block:8px;background:#fff}
+.user-access-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:10px;margin-block:10px}
+.user-access-fields fieldset{margin:0;min-width:0;border:1px solid var(--line);border-radius:8px;padding:8px}
+.user-access-fields fieldset label{display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:8px}
+.user-access-fields fieldset input{width:auto;flex:none}
+.user-access-card .manual-alert:empty{display:none}

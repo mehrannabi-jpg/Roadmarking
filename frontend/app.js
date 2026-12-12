@@ -130,7 +130,7 @@ function updateAuthView() {
   const selectedMode=sessionStorage.getItem("roadmarking.crew.mode")||crewMode();
   const mode=accountWorkspaces(user).includes(selectedMode)?selectedMode:accountWorkspaces(user)[0];
   const start=user?.role==="admin"?({admin:"admin",technical:"technical",manual:"manual-entry",warehouse:"warehouse"})[mode]||"entry":({technical:"technical",warehouse:"warehouse"})[mode]||"entry";
-  showWorkspaceTab(start); updateSyncStatus(); if(!LOCAL_DEMO && user?.role==="admin") loadUsers(); else document.getElementById("user-list").replaceChildren();
+  showWorkspaceTab(start); updateSyncStatus(); if(user?.role!=="admin")document.getElementById("user-list").replaceChildren();
 }
 async function login(event) {
   event.preventDefault();

@@ -24,18 +24,21 @@
   <p id="login-message" role="status"></p>
 </section>
 <section class="panel session-panel" id="session-panel" hidden>
-  <div class="section-title"><strong id="session-name"></strong><button class="button secondary" id="logout" type="button">خروج از حساب</button></div>
+  <div class="section-title"><strong id="session-name"></strong><div class="session-actions"><button class="button primary" id="open-user-management" type="button" hidden>کاربران و دسترسی‌ها</button><button class="button secondary" id="logout" type="button">خروج از حساب</button></div></div>
 </section>
 <nav id="workspace-tabs" class="workspace-tabs" hidden aria-label="بخش‌های سامانه"><button type="button" data-tab="entry">ثبت عملیات</button><button type="button" data-tab="reports">گزارش‌ها</button><button type="button" data-tab="warehouse">انبار</button><button type="button" data-tab="admin" id="admin-tab" hidden>کاربران و دسترسی</button></nav>
 <section class="panel" id="admin-panel" hidden>
-  <h2>مدیریت کاربران</h2>
+  <div class="section-title"><h2>مدیریت کاربران</h2><button class="button secondary" id="refresh-users" type="button">به‌روزرسانی کاربران</button></div>
+  <p id="user-list-status" class="hint" role="status"></p>
+  <div id="user-list"></div>
+  <details id="manual-account-creation"><summary>ساخت حساب توسط مدیر</summary>
   <form id="operator-form" class="grid four">
     <label>نام کاربری<input id="new-username" required minlength="3" autocomplete="off"></label>
     <label>نام و نام خانوادگی<input id="new-display-name" required></label>
     <label>رمز موقت (حداقل ۱۰ نویسه)<input id="new-password" type="password" required minlength="10" autocomplete="new-password"></label>
     <label>سطح دسترسی<select id="new-role"><option value="operator">اپراتور</option><option value="manager">مسئول خط‌کشی</option><option value="supervisor">ناظر</option><option value="warehouse">انبار</option><option value="viewer">مشاهده‌گر</option><option value="technical">دفتر فنی</option><option value="admin">مدیر</option></select></label><button class="button primary" type="submit">ساخت حساب کاربری</button>
   </form>
-  <p id="operator-message" role="status"></p><div id="user-list"></div>
+  <p id="operator-message" role="status"></p></details>
 </section>
 <div id="app-panels" hidden><div class="workspace-banner axial-banner"><div><span class="eyebrow">اکیپ محوری</span><h2>عملیات خط‌کشی محوری</h2><p>ثبت عملیات، مصرف و موجودی دستگاه</p></div><div class="road-symbol" aria-hidden="true">╎</div></div>
 <section class="panel">
