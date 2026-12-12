@@ -3,9 +3,10 @@ name: Build Roadmarking Android APK
 on:
   workflow_dispatch:
   push:
-    branches: [main, v20-development]
+    branches: [main, v20-development, v20-wage-layout]
     paths:
       - 'frontend/**'
+      - 'backend/**'
       - 'package.json'
       - 'capacitor.config.json'
       - '.github/workflows/build-android-apk.yml'
