@@ -381,7 +381,7 @@ function validateOperationReport(kind,report,{legacy=false}={}){
     if(!["عدد","متر طول","متر مربع"].includes(d.unit))names.push("واحد");
     if(!present(d.color))names.push("قلم رنگ");
     if(!whole(d.count))names.push("تعداد");
-    if(d.unit==="عدد"&&isDualManual(row,d)&&!positive(d.unit_area_m2))names.push("مساحت هر عدد (مترمربع)");
+    if(d.unit==="عدد"&&(isDualManual(row,d)||(!legacy&&!manualWord(d.component)))&&!positive(d.unit_area_m2))names.push("مساحت هر عدد (مترمربع)");
     if(d.unit!=="عدد"&&((!row.hatch&&!positive(d.length_m))||!positive(d.width_m)||!positive(d.factor)))names.push("طول، عرض و ضریب");
     if(names.length)missing.push("زیرردیف "+fa(i+1)+" ("+names.join("، ")+")");
    }

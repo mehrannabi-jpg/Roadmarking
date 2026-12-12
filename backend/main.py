@@ -131,6 +131,20 @@ class OperationWageRate(Base):
     rate: Mapped[Decimal] = mapped_column(Numeric(18, 2))
 
 
+class ManualPaintRate(Base):
+    __tablename__ = "manual_paint_rates"
+    paint: Mapped[str] = mapped_column(String(20), primary_key=True)
+    unit: Mapped[str] = mapped_column(String(20), primary_key=True)
+    rate: Mapped[Decimal | None] = mapped_column(Numeric(18, 2), nullable=True)
+
+
+class ManualLayout(Base):
+    __tablename__ = "manual_layouts"
+    pattern: Mapped[str] = mapped_column(String(120), primary_key=True)
+    subpattern: Mapped[str] = mapped_column(String(120), primary_key=True)
+    unit: Mapped[str] = mapped_column(String(20))
+
+
 class CrewWorkReport(Base):
     __tablename__ = "crew_work_reports"
     request_id: Mapped[str] = mapped_column(String(80), primary_key=True)
@@ -858,6 +872,69 @@ def set_operation_wage_rate(payload: OperationWageRateInput, _: User = Depends(r
     ))
     db.commit()
     return {**payload.model_dump(), "rate": float(payload.rate)}
+
+
+class ManualPaintRateKey(BaseModel):
+    paint: Literal["dual", "anti_slip", "cold", "hot", "other"]
+    unit: Literal["مترمربع", "متر طول", "عدد"]
+
+
+class ManualPaintRateInput(ManualPaintRateKey):
+    rate: Decimal = Field(ge=0, max_digits=18, decimal_places=2)
+
+
+@app.get("/api/warehouse/manual-paint-rates")
+def list_manual_paint_rates(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    require_permission(user, "view_wages", "technical")
+    return [{"paint": row.paint, "unit": row.unit, "rate": float(row.rate) if row.rate is not None else None}
+            for row in db.scalars(select(ManualPaintRate).order_by(ManualPaintRate.paint, ManualPaintRate.unit))]
+
+
+@app.post("/api/warehouse/manual-paint-rates")
+def set_manual_paint_rate(payload: ManualPaintRateInput, _: User = Depends(require_admin), db: Session = Depends(get_db)):
+    insert = sqlite_insert if db.bind.dialect.name == "sqlite" else postgres_insert
+    db.execute(insert(ManualPaintRate).values(**payload.model_dump()).on_conflict_do_update(
+        index_elements=["paint", "unit"], set_={"rate": payload.rate}
+    ))
+    db.commit()
+    return {**payload.model_dump(), "rate": float(payload.rate)}
+
+
+@app.post("/api/warehouse/manual-paint-rates/remove")
+def remove_manual_paint_rate(payload: ManualPaintRateKey, _: User = Depends(require_admin), db: Session = Depends(get_db)):
+    insert = sqlite_insert if db.bind.dialect.name == "sqlite" else postgres_insert
+    db.execute(insert(ManualPaintRate).values(**payload.model_dump(), rate=None).on_conflict_do_update(
+        index_elements=["paint", "unit"], set_={"rate": None}
+    ))
+    db.commit()
+    return {**payload.model_dump(), "rate": None}
+
+
+class ManualLayoutInput(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    pattern: str = Field(min_length=1, max_length=120)
+    subpattern: str = Field(default="", max_length=120)
+    unit: Literal["متر مربع", "متر طول", "عدد"] = "متر مربع"
+
+
+@app.get("/api/warehouse/manual-layouts")
+def list_manual_layouts(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    require_workspace(user, "manual", "technical")
+    return [{"pattern": row.pattern, "subpattern": row.subpattern, "unit": row.unit}
+            for row in db.scalars(select(ManualLayout).order_by(ManualLayout.pattern, ManualLayout.subpattern))]
+
+
+@app.post("/api/warehouse/manual-layouts", status_code=201)
+def create_manual_layout(payload: ManualLayoutInput, _: User = Depends(require_admin), db: Session = Depends(get_db)):
+    if payload.pattern == "هاشور سرد و دوجزیی":
+        raise HTTPException(422, "این الگو فرم اختصاصی دارد")
+    insert = sqlite_insert if db.bind.dialect.name == "sqlite" else postgres_insert
+    db.execute(insert(ManualLayout).values(**payload.model_dump()).on_conflict_do_nothing(
+        index_elements=["pattern", "subpattern"]
+    ))
+    db.commit()
+    row = db.get(ManualLayout, (payload.pattern, payload.subpattern))
+    return {"pattern": row.pattern, "subpattern": row.subpattern, "unit": row.unit}
 
 
 def region_project(db: Session, region: str | None, fallback: str = "") -> str:

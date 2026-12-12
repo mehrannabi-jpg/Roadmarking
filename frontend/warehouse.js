@@ -768,9 +768,9 @@ function paintRateRows(kind,report,catalog,consumption){
  }
  if(kind==="manual"){
   for(const operation of report.operations||[])for(const detail of operation.details||[]){
-   const family=operation.hatch?reportPaintFamily({name:detail.component}):
-    reportPaintFamily(paints.get(detail.color)||{name:detail.color},detail.component+" "+operation.pattern);
-   add(family,detail.total_m,detail.area_m2);
+   const selected=paints.get(detail.color);
+   const type=manualPaintType(operation,{...detail,paint_family:selected?.category||detail.paint_family});
+   add(type==="anti_slip"?"dual":type,detail.total_m,detail.area_m2);
   }
  }else{
   const items=report.items||[];
@@ -808,28 +808,32 @@ function reportPaintRates(kind,report,stock){
  return paintRateRows(kind,report,catalog,entries);
 }
 function reportPaintRateValues(kind,rates){
- return rates.map(row=>[warehouseGroups[row.family],row.grams??"—",
-  kind==="manual"?row.area:row.length,(kind==="manual"?row.perArea:row.perMeter)??"—"]);
+ const manual=kind==="manual";
+ return rates.map(row=>[warehouseGroups[row.family],row.grams==null?"—":manual?row.grams/1000:row.grams,
+  manual?row.area:row.length,manual?(row.perArea==null?"—":row.perArea/1000):row.perMeter??"—"]);
 }
 function reportPaintRateHeaders(kind){
- return ["نوع رنگ","مصرف (گرم)",...(kind==="manual"?["سطح اجرا (مترمربع)","میانگین (گرم/مترمربع)"]:
+ return ["نوع رنگ",kind==="manual"?"مصرف (کیلوگرم)":"مصرف (گرم)",...(kind==="manual"?["سطح اجرا (مترمربع)","میانگین (کیلوگرم/مترمربع)"]:
   ["طول مفید (متر)","میانگین (گرم/متر مفید)"])];
 }
 function reportPaintRatesTable(kind,report,stock){
  const headers=reportPaintRateHeaders(kind),rows=reportPaintRateValues(kind,reportPaintRates(kind,report,stock));
  const table=manualTable(headers,rows);
+ if(kind==="manual")rows.forEach((row,index)=>{
+  if(typeof row[3]==="number")table.tBodies[0].rows[index].cells[3].textContent=weightNumber.format(row[3]);
+ });
  table.dataset.excelRows=JSON.stringify([headers,...rows]);
  return table;
 }
 function paintRatesSheet(reports,defaultKind){
  return {name:"میانگین مصرف رنگ",rows:[
-  ["شماره گزارش","کد پروژه","نوع اکیپ","نوع رنگ","مصرف (گرم)","کارکرد","واحد کارکرد","میانگین","واحد میانگین"],
+  ["شماره گزارش","کد پروژه","نوع اکیپ","نوع رنگ","مصرف","واحد وزن","کارکرد","واحد کارکرد","میانگین","واحد میانگین"],
   ...reports.flatMap(entry=>{
    const report=defaultKind?entry:entry.report,kind=defaultKind||entry.kind;
    const manual=kind==="manual";
-   return reportPaintRateValues(kind,reportPaintRates(kind,report,entry.work?.stock)).map(([family,grams,measure,average])=>[
-    report.report_no||report.id,projectCode(report),manual?"دستی":"محوری",family,grams,measure,
-    manual?"مترمربع":"متر مفید",average,manual?"گرم/مترمربع":"گرم/متر مفید"
+   return reportPaintRateValues(kind,reportPaintRates(kind,report,entry.work?.stock)).map(([family,mass,measure,average])=>[
+    report.report_no||report.id,projectCode(report),manual?"دستی":"محوری",family,mass,manual?"کیلوگرم":"گرم",measure,
+    manual?"مترمربع":"متر مفید",average,manual?"کیلوگرم/مترمربع":"گرم/متر مفید"
    ]);
   })
  ]};

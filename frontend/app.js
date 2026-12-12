@@ -160,7 +160,7 @@ async function login(event) {
     sessionStorage.setItem(USER_KEY, JSON.stringify(data.user));
     document.getElementById("login-form").reset();
     message.textContent = "";
-    await Promise.all([loadRegionProjects(),loadDualWageRates(),loadReportPeople().catch(()=>{})]);
+    await Promise.all([loadRegionProjects(),loadDualWageRates(),loadManualPaintRates(),loadManualLayouts(),loadReportPeople().catch(()=>{})]);
     updateAuthView();
     await loadReports();
   } catch (error) { message.textContent = error.message || "ارتباط با سرور برقرار نشد."; }
@@ -471,7 +471,7 @@ async function refreshSessionAccount(){
   else if(response.status===401)logout();
  }catch{ /* Existing offline session may still be used. */ }
 }
-mountWorkspaceChoice();mountAccountSettings();addRow();refreshSessionAccount().then(()=>Promise.all([loadRegionProjects(),loadDualWageRates(),loadReportPeople().catch(()=>{})])).then(()=>{updateAuthView();loadReports();});updateOpeningBalances();updateTotals();
+mountWorkspaceChoice();mountAccountSettings();addRow();refreshSessionAccount().then(()=>Promise.all([loadRegionProjects(),loadDualWageRates(),loadManualPaintRates(),loadManualLayouts(),loadReportPeople().catch(()=>{})])).then(()=>{updateAuthView();loadReports();});updateOpeningBalances();updateTotals();
 
 const passwordToggle=document.getElementById("toggle-password");if(passwordToggle){passwordToggle.onclick=()=>{const p=document.getElementById("login-password"),show=p.type==="password";p.type=show?"text":"password";passwordToggle.textContent=show?"پنهان":"نمایش";passwordToggle.setAttribute("aria-pressed",String(show));};}
 
