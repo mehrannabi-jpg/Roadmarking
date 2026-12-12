@@ -114,6 +114,13 @@ class RegionProject(Base):
     project_code: Mapped[str] = mapped_column(String(120))
 
 
+class DualWageRate(Base):
+    __tablename__ = "dual_wage_rates"
+    workspace: Mapped[str] = mapped_column(String(10), primary_key=True)
+    operation: Mapped[str] = mapped_column(String(120), primary_key=True)
+    rate: Mapped[Decimal] = mapped_column(Numeric(18, 2))
+
+
 class CrewWorkReport(Base):
     __tablename__ = "crew_work_reports"
     request_id: Mapped[str] = mapped_column(String(80), primary_key=True)
@@ -768,6 +775,31 @@ def set_region_projects(payload: list[RegionProjectInput], _: User = Depends(req
     return {entry.region: entry.project_code for entry in payload}
 
 
+class DualWageRateInput(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    workspace: Literal["manual", "axial"]
+    operation: str = Field(min_length=1, max_length=120)
+    rate: Decimal = Field(ge=0, max_digits=18, decimal_places=2)
+
+
+@app.get("/api/warehouse/dual-wage-rates")
+def list_dual_wage_rates(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    if user.role not in ("admin", "technical", "technical_lead"):
+        raise HTTPException(403, "دسترسی به مبانی دستمزد مجاز نیست")
+    rows = db.scalars(select(DualWageRate).order_by(DualWageRate.workspace, DualWageRate.operation))
+    return [dict(workspace=row.workspace, operation=row.operation, rate=float(row.rate)) for row in rows]
+
+
+@app.post("/api/warehouse/dual-wage-rates")
+def set_dual_wage_rate(payload: DualWageRateInput, _: User = Depends(require_admin), db: Session = Depends(get_db)):
+    insert = sqlite_insert if db.bind.dialect.name == "sqlite" else postgres_insert
+    db.execute(insert(DualWageRate).values(**payload.model_dump()).on_conflict_do_update(
+        index_elements=["workspace", "operation"], set_={"rate": payload.rate}
+    ))
+    db.commit()
+    return dict(workspace=payload.workspace, operation=payload.operation, rate=float(payload.rate))
+
+
 def region_project(db: Session, region: str | None, fallback: str = "") -> str:
     entry = db.get(RegionProject, region) if region else None
     return entry.project_code if entry is not None else fallback
@@ -1168,6 +1200,10 @@ def work_response(db: Session, work: CrewWorkReport) -> dict:
     }
 
 
+def is_dual_coating(label: str) -> bool:
+    return bool(re.search(r"دو[\s‌]*جز[یيئ][یي]|ضد[\s‌]*سر[\s‌]*خوردگی", label))
+
+
 def validate_work_report(kind: str, report: dict) -> None:
     manual = kind == "manual"
     fields = [("region", "منطقه"), ("supervisor" if manual else "supervisor_name", "ناظر")]
@@ -1228,6 +1264,10 @@ def validate_work_report(kind: str, report: dict) -> None:
                     if (not isinstance(item, dict) or not filled(item, "component") or not filled(item, "color")
                         or item.get("unit") not in ("عدد", "متر طول", "متر مربع")
                         or not valid_number(item.get("count"), 1, integer=True)
+                        or (item.get("unit_area_m2") is not None and not valid_number(item["unit_area_m2"]))
+                        or (item.get("unit") == "عدد" and is_dual_coating(" ".join(
+                            str(item.get(key, "")) for key in ("component", "color")
+                        ) + " " + str(row.get("pattern", ""))) and not valid_number(item.get("unit_area_m2"), 0.000001))
                         or (item.get("unit") != "عدد" and (
                             not valid_number(item.get("length_m"), 0 if row.get("hatch") else 0.000001)
                             or not valid_number(item.get("width_m"), 0.000001)
@@ -1258,7 +1298,8 @@ def update_operation_totals(kind: str, report: dict) -> None:
         for operation in report["operations"]:
             for row in operation["details"]:
                 if row["unit"] == "عدد":
-                    row["total_m"] = row["area_m2"] = 0
+                    row["total_m"] = 0
+                    row["area_m2"] = round(row["count"] * (row.get("unit_area_m2") or 0), 6)
                 elif operation.get("hatch") and row["component"] == "هاشور سرد":
                     # The net cold area excludes the dual-component strips.
                     hatch = operation["hatch"]

@@ -160,7 +160,7 @@ async function login(event) {
     sessionStorage.setItem(USER_KEY, JSON.stringify(data.user));
     document.getElementById("login-form").reset();
     message.textContent = "";
-    await Promise.all([loadRegionProjects(),loadReportPeople().catch(()=>{})]);
+    await Promise.all([loadRegionProjects(),loadDualWageRates(),loadReportPeople().catch(()=>{})]);
     updateAuthView();
     await loadReports();
   } catch (error) { message.textContent = error.message || "ارتباط با سرور برقرار نشد."; }
@@ -463,7 +463,7 @@ form.addEventListener("submit",async event=>{
  finally{submit.disabled=false;}
 });
 document.getElementById("report-date").value=jalaliToday();
-mountWorkspaceChoice();mountAccountSettings();addRow();Promise.all([loadRegionProjects(),loadReportPeople().catch(()=>{})]).then(()=>{updateAuthView();loadReports();});updateOpeningBalances();updateTotals();
+mountWorkspaceChoice();mountAccountSettings();addRow();Promise.all([loadRegionProjects(),loadDualWageRates(),loadReportPeople().catch(()=>{})]).then(()=>{updateAuthView();loadReports();});updateOpeningBalances();updateTotals();
 
 const passwordToggle=document.getElementById("toggle-password");if(passwordToggle){passwordToggle.onclick=()=>{const p=document.getElementById("login-password"),show=p.type==="password";p.type=show?"text":"password";passwordToggle.textContent=show?"پنهان":"نمایش";passwordToggle.setAttribute("aria-pressed",String(show));};}
 

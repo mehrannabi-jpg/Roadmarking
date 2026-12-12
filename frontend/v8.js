@@ -275,7 +275,7 @@ function recalculateOperationReport(kind,report){
     }catch(error){throw Error("ردیف "+fa(index+1)+"، "+error.message);}
    }else for(const row of operation.details){
     row.total_m=row.unit==="عدد"?0:mRound(row.length_m*row.count);
-    row.area_m2=row.unit==="عدد"?0:mRound(row.total_m*row.width_m*row.factor);
+    row.area_m2=row.unit==="عدد"?mRound(row.count*(row.unit_area_m2||0)):mRound(row.total_m*row.width_m*row.factor);
    }
   }
   report.area=mRound(report.operations.flatMap(o=>o.details).reduce((sum,d)=>sum+d.area_m2,0));
@@ -312,6 +312,7 @@ function validateOperationReport(kind,report,{legacy=false}={}){
     if(!["عدد","متر طول","متر مربع"].includes(d.unit))names.push("واحد");
     if(!present(d.color))names.push("قلم رنگ");
     if(!whole(d.count))names.push("تعداد");
+    if(d.unit==="عدد"&&isDualManual(row,d)&&!positive(d.unit_area_m2))names.push("مساحت هر عدد (مترمربع)");
     if(d.unit!=="عدد"&&((!row.hatch&&!positive(d.length_m))||!positive(d.width_m)||!positive(d.factor)))names.push("طول، عرض و ضریب");
     if(names.length)missing.push("زیرردیف "+fa(i+1)+" ("+names.join("، ")+")");
    }
