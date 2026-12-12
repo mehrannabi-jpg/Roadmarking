@@ -280,14 +280,43 @@ function renderWarehouse(initial={}){
    catch(error){message.textContent=error.message;showSaveFeedback(error.message,true);}finally{add.disabled=false;}
   };
   const catalogPanel=mEl("details","warehouse-catalog");
-  const definitions=mEl("form","warehouse-filters"),product=mSelect([],"انتخاب قلم"),packName=mEl("input"),packWeight=mInput(0,0.000001,0.000001),packageList=mEl("p");
+  const definitions=mEl("form","warehouse-filters"),product=mSelect([],"انتخاب قلم"),packName=mEl("input"),packWeight=mInput(0,0.000001,0.000001),packageList=mEl("div");
   const savePack=mEl("button","button secondary","افزودن بسته‌بندی");
   packName.maxLength=60;
   packName.required=packWeight.required=true;
   packWeight.max="999999999.999999";
+  const removeProduct=mButton("حذف قلم انتخاب‌شده",async event=>{
+   const name=product.value;
+   if(!name||!confirm("قلم «"+name+"» حذف شود؟"))return;
+   const button=event.currentTarget;button.disabled=true;
+   try{
+    if(LOCAL_DEMO){
+     const data=readDemoWarehouse();
+     if(data.movements.some(row=>row.material===name))throw Error("این قلم سابقه گردش انبار دارد.");
+     data.materials=data.materials.filter(item=>item.name!==name);
+     localStorage.setItem(warehouseStorageKey,JSON.stringify(data));
+    }else await warehouseRequest("materials/remove",null,{name});
+    await load();product.value="";showDefinitions();showSaveFeedback("قلم حذف شد.");
+   }catch(error){showSaveFeedback(error.message,true);}
+   finally{button.disabled=!product.value;}
+  });
   function showDefinitions(){
-   const packs=itemOf(product.value)?.packages||[];
-   packageList.textContent=packs.map(pack=>pack.name+" "+weightNumber.format(pack.unit_weight_kg)+" کیلویی").join("، ");
+   const name=product.value,packs=itemOf(name)?.packages||[];
+   removeProduct.disabled=!name;
+   packageList.replaceChildren();
+   packs.forEach((pack,index)=>{
+    const line=mEl("div","catalog-action-row");
+    line.append(mEl("span",null,pack.name+" "+weightNumber.format(pack.unit_weight_kg)+" کیلویی"));
+    if(user.role==="admin")line.append(mButton("حذف بسته‌بندی",async event=>{
+     if(!confirm("این تعریف بسته‌بندی حذف شود؟"))return;
+     const button=event.currentTarget;button.disabled=true;
+     try{
+      await savePackageDefinitions(name,packs.filter((_,position)=>position!==index));
+      await load();product.value=name;showDefinitions();showSaveFeedback("بسته‌بندی حذف شد.");
+     }catch(error){showSaveFeedback(error.message,true);button.disabled=false;}
+    }));
+    packageList.append(line);
+   });
   }
   renderPackageEditors=()=>{
    const selected=product.value;
@@ -297,6 +326,7 @@ function renderWarehouse(initial={}){
   };
   product.onchange=showDefinitions;
   definitions.append(mLabel("قلم برای تعریف بسته‌بندی",product),mLabel("نوع بسته‌بندی",packName),mLabel("وزن هر بسته (کیلوگرم)",packWeight),savePack,packageList);
+  if(user.role==="admin")definitions.append(removeProduct);
   definitions.onsubmit=async event=>{
    event.preventDefault();
    const item=itemOf(product.value);
@@ -655,9 +685,61 @@ function renderReceiptReview(panel){
  load();
 }
 
+function receiptDay(row){
+ const timestamp=row.created_at||"";
+ const instant=new Date(/Z$|[+-]\d{2}:\d{2}$/.test(timestamp)?timestamp:timestamp+"Z");
+ if(!Number.isFinite(instant.getTime()))return timestamp.slice(0,10);
+ return new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Tehran",year:"numeric",month:"2-digit",day:"2-digit"}).format(instant);
+}
+async function appendTechnicalReceipts(card,work){
+ const heading=mEl("h4",null,"دریافتی انبار در تاریخ گزارش برای همین اکیپ و پروژه");
+ let date;
+ try{date=work.report.report_date||jalaliToISO(work.report.date);}
+ catch{card.append(heading,mEl("p","hint","تاریخ گزارش برای تطبیق دریافتی‌ها معتبر نیست."));return;}
+ const params={crew_type:work.crew_type,destination:work.destination,kind:"received",issued_on:date};
+ const code=String(work.report.project_code||"").trim();
+ if(code)params.project_code=code;
+ if(work.report.region)params.region=work.report.region;
+ let rows=[];
+ try{
+  if(LOCAL_DEMO)rows=readDemoWarehouse().movements.filter(row=>row.crew_type===work.crew_type&&row.destination===work.destination
+   &&row.kind==="received"&&receiptDay(row)===date&&(!code||matchesProject(row,normalizeProject(code)))
+   &&(!params.region||row.region===params.region));
+  else{
+   let page=await warehouseRequest("movements",params);
+   rows.push(...page);
+   while(page.length===200){
+    page=await warehouseRequest("movements",{...params,before_id:page.at(-1).id});
+    rows.push(...page);
+   }
+  }
+ }catch(error){card.append(heading,mEl("p","manual-alert","دریافتی‌ها دریافت نشدند. "+error.message));return;}
+ card.append(heading,rows.length?manualTable(
+  ["شماره رسید","قلم","بسته‌بندی","تعداد","وزن واحد (کیلوگرم)","وزن کل (کیلوگرم)","وضعیت"],
+  rows.map(row=>[row.id,row.material,packageLabel(row),Number(row.quantity),unitWeightKg(row)??"—",
+   totalWeightKg(row,row.quantity)??"—",receiptStatus[row.status]||"—"])
+ ):mEl("p","hint","رسید دریافتی برای این تاریخ و مقصد ثبت نشده است."));
+}
 function renderReceiptTable(rows,materials,reload,technical=false){
  const root=mEl("section","warehouse-table");
  root.append(mEl("h4",null,technical?"برگشتی انبار":"دریافتی و تأیید انبار"));
+ if(!rows.length){root.append(mEl("p","hint","رسیدی در این فهرست ثبت نشده است."));return root;}
+ const days=new Map();
+ for(const row of rows){
+  const day=receiptDay(row);
+  if(!days.has(day))days.set(day,[]);
+  days.get(day).push(row);
+ }
+ for(const [day,batch] of [...days].sort(([a],[b])=>b.localeCompare(a))){
+  const group=mEl("details","report-day"),summary=mEl("summary");
+  summary.append(mEl("strong",null,day?isoToJalali(day):"تاریخ ثبت نشده"),mEl("span",null,fa(batch.length)+" رسید"));
+  group.append(summary,renderReceiptDayTable(batch,materials,reload,technical));root.append(group);
+ }
+ return root;
+}
+
+function renderReceiptDayTable(rows,materials,reload,technical){
+ const root=mEl("div","receipt-day-table");
  const role=currentUser()?.role;
  const canConfirm=["admin","operator","manager","supervisor"].includes(role);
  const canWarehouse=accountCan(currentUser(),"resolve_disputes");
@@ -668,7 +750,7 @@ function renderReceiptTable(rows,materials,reload,technical=false){
  for(const row of rows){
   const item=lookup.get(row.material),tr=mEl("tr");
   const caption=(row.kind==="returned"?"برگشتی · ":"")+(row.status==="posted"?"ثبت شده":receiptStatus[row.status]);
-  [isoToJalali(row.created_at.slice(0,10)),row.material,warehouseGroups[warehouseGroup(item)],fa(row.quantity),packageLabel(row,item),...weightCells(movementWeight(row,item),row.quantity).map(value=>typeof value==="number"?weightNumber.format(value):value),caption].forEach((value,i)=>tr.append(warehouseCell(columns[i],value)));
+  [isoToJalali(receiptDay(row)),row.material,warehouseGroups[warehouseGroup(item)],fa(row.quantity),packageLabel(row,item),...weightCells(movementWeight(row,item),row.quantity).map(value=>typeof value==="number"?weightNumber.format(value):value),caption].forEach((value,i)=>tr.append(warehouseCell(columns[i],value)));
   tr.lastElementChild.dataset.status=row.status;
   const td=warehouseCell(columns[8]),error=mEl("p","manual-alert");
   async function send(button,decision){
@@ -710,6 +792,22 @@ function renderReceiptTable(rows,materials,reload,technical=false){
     send(approve,{action:"finalize",quantity:quantity.value});
    });
    td.append(mLabel("مقدار تحویل‌شده به انبار",quantity),weightOutput(quantity,()=>movementWeight(row,item)).output,approve);
+  }
+  if(role==="admin"&&!row.work_report_id&&((row.kind==="received"&&row.status==="pending")||
+   (row.kind==="returned"&&row.status==="return_pending"))){
+   td.append(mButton("حذف رسید",async event=>{
+    if(!confirm("رسید در انتظار تأیید حذف شود؟"))return;
+    const button=event.currentTarget;button.disabled=true;
+    try{
+     if(LOCAL_DEMO){
+      const data=readDemoWarehouse(),candidate=data.movements.find(item=>item.id===row.id);
+      if(!candidate||candidate.status!==row.status)throw Error("وضعیت رسید تغییر کرده است.");
+      data.movements=data.movements.filter(item=>item.id!==row.id);
+      localStorage.setItem(warehouseStorageKey,JSON.stringify(data));
+     }else await warehouseRequest("receipts/"+row.id+"/remove",null,{});
+     await reload();showSaveFeedback("رسید حذف شد.");
+    }catch(error){error.textContent=error.message;showSaveFeedback(error.message,true);button.disabled=false;}
+   }));
   }
   td.hidden=!td.childElementCount;
   if(!td.hidden)td.append(error);

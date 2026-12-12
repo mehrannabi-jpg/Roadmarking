@@ -346,3 +346,61 @@ button:focus-visible, summary:focus-visible, select:focus-visible {
   .wage-summary-actions { min-width: 0; flex-wrap: wrap; }
   .wage-summary-actions button { min-height: 40px; }
 }
+
+:root {
+  --brand-navy: #10134f;
+  --brand-orange: #f66a19;
+  --accent: #303577;
+  --canvas: #f2f4fa;
+  --surface: #fff;
+  --ink: #1d2347;
+  --line: #dce1f0;
+}
+.topbar {
+  background: linear-gradient(110deg, #1d2563, var(--brand-navy));
+  border-block-end-color: var(--brand-orange);
+}
+.workspace-tabs, .technical-tabs {
+  background: #e9edf8;
+  border-color: var(--line);
+}
+.workspace-tabs button.active, .technical-tabs button.active {
+  background: var(--brand-navy);
+  border-block-end-color: var(--brand-orange);
+}
+.button.secondary { background: #edf0fc; color: #242a69; }
+.button.primary:hover { background: #25295f; }
+.crew-choice { background: #fff4ea; border-color: #facda9; }
+.report-day {
+  background: #f7f8fd;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  margin-block: .7rem;
+  padding-inline: .8rem;
+}
+.report-day > summary {
+  cursor: pointer;
+  min-height: 46px;
+  padding-block: .7rem;
+  color: var(--ink);
+  list-style-position: inside;
+}
+.report-day > summary > span {
+  float: inline-end;
+  background: #e6e9f8;
+  border-radius: 99px;
+  padding: .12rem .65rem;
+  font-size: .82rem;
+}
+.report-day[open] > summary { border-block-end: 1px solid var(--line); }
+.receipt-day-table, .technical-report-card { overflow-x: auto; }
+.technical-report-card { display: block; }
+.catalog-action-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: .45rem;
+  margin-block: .3rem;
+}
+.catalog-action-row .button { margin: 0; }

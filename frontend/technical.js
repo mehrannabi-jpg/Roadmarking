@@ -104,18 +104,59 @@ function reportSignatureTable(report){
  ]);
 }
 function reviewCard(entry){
- const r=entry.report,card=mEl("article","report-card");card.append(mEl("small",null,"کد پروژه: "+projectCode(r)+(entry.edited?" | ویرایش شده":"")));card.append(mEl("h3",null,"گزارش "+(r.report_no||r.id)),mEl("p",null,(r.date||isoToJalali(r.report_date))+" | "+(r.crew||r.operator)+" | "+r.region));
- if(entry.kind==="manual"){card.append(manualTable(["قلم","قبلی","دریافتی","مصرف","برگشتی","مانده"],manualMaterials.filter(k=>r.opening?.[k]||r.received?.[k]||r.consumed?.[k]||r.returned?.[k]||r.balance?.[k]).map(k=>[k,r.opening?.[k]||0,r.received?.[k]||0,r.consumed?.[k]||0,r.returned?.[k]||0,r.balance?.[k]||0])),manualTable(["ردیف","آدرس","الگو","زیرردیف","رنگ","تعداد","طول مفید (متر)","مترمربع","لاک","گلاسبید"],r.operations.flatMap((o,i)=>o.details.map(d=>[i+1,o.address,o.pattern,d.component,d.color,d.count,d.total_m,d.area_m2,yesNo(d.lacquer),yesNo(d.glass_beads)]))));}
- else{
-  card.append(manualTable(["آدرس","روش اجرا","نوع خط","طول هر خط","تعداد","طول کل (متر)","قسمت پر","قسمت خالی","طول مفید (متر)","قلم مصرفی","پرایمر","لاک","گلاسبید"],(r.items||[]).map(item=>{
+ const r=entry.report,card=mEl("article","report-card technical-report-card");card.append(mEl("small",null,"کد پروژه: "+projectCode(r)+(entry.edited?" | ویرایش شده":"")));card.append(mEl("h3",null,"گزارش "+(r.report_no||r.id)),mEl("p",null,(r.date||isoToJalali(r.report_date))+" | "+(r.crew||r.operator)+" | "+r.region));
+ const manual=entry.kind==="manual";
+ const basic=manual?[
+  ["اکیپ",r.crew],["ناظر",r.supervisor],["تعداد کارگر",r.workers],["سواری",yesNo(r.car)]
+ ]:[
+  ["دستگاه",r.device_name],["اپراتور",r.operator],["کمک‌اپراتور",r.assistant_operator],
+  ["ناظر",r.supervisor_name],["خط‌نگهدار",r.line_maintenance_team],["تعداد نیرو",r.line_maintenance_count],
+  ["سواری",yesNo(r.vehicle_passenger)],["نیسان",yesNo(r.vehicle_nissan)]
+ ];
+ card.append(manualTable(["مشخصات گزارش","مقدار"],basic.map(([label,value])=>[label,value??"—"])));
+ const stockHeaders=["قلم","موجودی قبلی","دریافتی","مصرف","برگشتی","مانده"];
+ if(manual){
+  if(!entry.deferSignatures){
+   const fields=["opening","received","consumed","returned","balance"];
+   const names=new Set(fields.flatMap(field=>Object.keys(r[field]||{})));
+   card.append(manualTable(stockHeaders,[...names].filter(name=>fields.some(field=>r[field]?.[name]))
+    .map(name=>[name,...fields.map(field=>r[field]?.[name]??"—")])));
+  }
+  card.append(manualTable(
+   ["ردیف","آدرس","الگو","زیرالگو","رنگ","واحد","تعداد","طول هر خط","عرض","ضریب","طول مفید (متر)","سطح (مترمربع)","لاک","گلاسبید"],
+   (r.operations||[]).flatMap((op,index)=>(op.details||[]).map(d=>[
+    index+1,op.address,op.pattern,d.component,d.color,d.unit,d.count,d.length_m,d.width_m,d.factor,d.total_m,d.area_m2,yesNo(d.lacquer),yesNo(d.glass_beads)
+   ]))
+  ));
+ }else{
+  if(!entry.deferSignatures)card.append(manualTable(stockHeaders,
+   [["white","رنگ سفید"],["yellow","رنگ زرد"],["thinner","تینر"]].map(([key,label])=>[
+    label,...["opening","received","consumed","returned","balance"].map(field=>r[key+"_"+field]??"—")
+   ])));
+  card.append(manualTable(["آدرس","روش اجرا","نوع خط","عرض (سانتی‌متر)","فام","طول هر خط","تعداد","طول کل (متر)","قسمت پر","قسمت خالی","طول مفید (متر)","قلم مصرفی","پرایمر","لاک","گلاسبید","مختصات ابتدا","مختصات انتها"],(r.items||[]).map(item=>{
    const m=axialMarkingMeasure(item);
-   return [item.address,item.pay_method,item.marking_type,item.length_m,item.line_count,m.total,m.filled,m.empty,m.useful,item.material,yesNo(item.primer),yesNo(item.lacquer),yesNo(item.glass_beads)];
+   return [item.address,item.pay_method,item.marking_type,item.width_cm,item.color,item.length_m,item.line_count,m.total,m.filled,m.empty,m.useful,item.material,yesNo(item.primer),yesNo(item.lacquer),yesNo(item.glass_beads),
+    ...["start","end"].map(key=>item[key+"_lat"]!=null&&item[key+"_lon"]!=null?item[key+"_lat"]+", "+item[key+"_lon"]:"—")];
   })));
  }
  const useful=entry.kind==="manual"?(r.operations||[]).flatMap(operation=>operation.details||[]).reduce((sum,item)=>sum+Number(item.total_m||0),0):effectiveTotal(r.items);
  card.append(mEl("strong",null,"جمع طول مفید خط‌کشی: "+fa(useful)+" متر"));
  if(!entry.deferSignatures)card.append(mEl("h4",null,"میانگین مصرف رنگ"),reportPaintRatesTable(entry.kind,r,entry.work?.stock),reportSignatureTable(r));
  return card;
+}
+async function openTechnicalReport(entry,print=false){
+ try{
+  const card=entry.work?workReportCard(entry.work):reviewCard(entry);
+  if(entry.work)await appendTechnicalReceipts(card,entry.work);
+  previewManualReport(card,print);
+ }catch(error){showSaveFeedback(error.message,true);}
+}
+function reportDayGroup(date,count){
+ const group=mEl("details","report-day");
+ const summary=mEl("summary");
+ summary.append(mEl("strong",null,date||"تاریخ ثبت نشده"),mEl("span",null,fa(count)+" گزارش"));
+ group.append(summary);
+ return group;
 }
 function renderTechnical(){
  const root=document.getElementById("technical-panels"),u=currentUser();if(!u||!["admin","technical","technical_lead"].includes(u.role))return;
@@ -130,10 +171,20 @@ function renderTechnical(){
  if(technicalTab==="workflow"){renderOperationReview(panel);return;}
  if(technicalTab==="receipts"){renderReceiptReview(panel);return;}
  if(technicalTab==="projects"){renderProjects(panel,u);return;}
- if(["pending","approved"].includes(technicalTab)){panel.append(mEl("h2",null,technicalTab==="pending"?"گزارش‌های تایید نشده":"گزارش‌های تایید شده"),mEl("p","hint","گردش بررسی فعلاً روی همین دستگاه است؛ ارسال بین گوشی‌ها نیازمند سرور مرکزی است."));const search=mEl("input");search.type="search";search.placeholder="جستجوی نام، تاریخ، شماره و منطقه";const project=projectFilter(()=>draw());const sort=reportSortSelect();panel.append(search,mLabel("کد پروژه",project),mLabel("مرتب‌سازی",sort));const list=mEl("div");panel.append(list);
+ if(["pending","approved"].includes(technicalTab)){panel.append(mEl("h2",null,technicalTab==="pending"?"گزارش‌های تایید نشده":"گزارش‌های تایید شده"));const search=mEl("input");search.type="search";search.placeholder="جستجوی نام، تاریخ، شماره و منطقه";const project=projectFilter(()=>draw());const sort=reportSortSelect();panel.append(search,mLabel("کد پروژه",project),mLabel("مرتب‌سازی",sort));const list=mEl("div");panel.append(list);
  const filtered=()=>sortEntries(entries.filter(x=>x.status===technicalTab&&matchesProject(x.report,project.value)&&reportSearch([x.report.crew,x.report.operator,x.report.region,x.report.date||isoToJalali(x.report.report_date),x.report.report_no],search.value)),sort.value);
  panel.insertBefore(mButton("خروجی اکسل دفتر فنی",()=>exportTechnicalReports(filtered(),panel)),list);
- function draw(){list.replaceChildren();for(const e of filtered()){const r=e.report;const actions=[["نمایش",()=>previewManualReport(reviewCard(e))],["چاپ / PDF",()=>previewManualReport(reviewCard(e),true)]];
+ function draw(){
+ list.replaceChildren();
+ const days=new Map();
+ for(const entry of filtered()){
+  const date=entry.report.report_date?isoToJalali(entry.report.report_date):entry.report.date;
+  if(!days.has(date))days.set(date,[]);
+  days.get(date).push(entry);
+ }
+ for(const [date,reports] of days){
+ const day=reportDayGroup(date,reports.length);
+ for(const e of reports){const r=e.report;const actions=[["نمایش کامل",()=>openTechnicalReport(e)],["چاپ / PDF",()=>openTechnicalReport(e,true)]];
  if(accountCan(u,"edit_reports"))actions.push(["ویرایش گزارش",()=>editReviewFull(e,list)]);
  if(e.workflow&&e.status==="pending")actions.push(["بررسی و تأیید نهایی",()=>{technicalTab="workflow";renderTechnical();}]);
  if(!e.workflow&&accountCan(u,"approve_reports")){
@@ -145,7 +196,7 @@ function renderTechnical(){
   }catch(error){showSaveFeedback(error.message,true);}
  }]);
  }
- list.append(reportSummary([r.date||isoToJalali(r.report_date),r.crew||r.operator,fa(r.report_no||r.id)+(e.edited?" • ویرایش شده":""),r.region+" | "+projectCode(r)],actions));}if(!list.children.length)list.textContent="گزارشی موجود نیست.";}search.oninput=draw;sort.onchange=draw;draw();return;}
+ day.append(reportSummary([r.date||isoToJalali(r.report_date),r.crew||r.operator,fa(r.report_no||r.id)+(e.edited?" • ویرایش شده":""),r.region+" | "+projectCode(r)],actions));}list.append(day);}if(!list.children.length)list.textContent="گزارشی موجود نیست.";}search.oninput=draw;sort.onchange=draw;draw();return;}
  if(technicalTab==="settings"){renderWageSettings(panel,entries);return;}
  renderWageReport(panel,approved,technicalTab);
 }
@@ -206,7 +257,18 @@ function renderWageSettings(panel,entries){
   form.append(section);
  }
  inputSet("تعرفه خط‌نگهداری","maintenanceBasis",maintenanceFields);
- const crewBox=mEl("div","manual-block"),list=mEl("p",null,[...new Set([...manualCrews,...s.extraCrews])].join("، ")),newCrew=mEl("input");newCrew.placeholder="نام اکیپ جدید";const add=mButton("افزودن اکیپ",()=>{const name=newCrew.value.trim();if(!name){showSaveFeedback("نام اکیپ جدید را وارد کنید.",true);return;}if(s.extraCrews.includes(name)||manualCrews.includes(name)){showSaveFeedback("این اکیپ قبلاً اضافه شده است.",true);return;}s.extraCrews.push(name);showSaveFeedback("اکیپ اضافه شد. برای نگهداری، مبانی را ذخیره کنید.");list.textContent=[...new Set([...manualCrews,...s.extraCrews])].join("، ");newCrew.value="";});crewBox.append(mEl("h3",null,"فهرست اکیپ‌های دستی"),list,newCrew,add);form.append(crewBox);
+ const crewBox=mEl("div","manual-block"),list=mEl("div"),newCrew=mEl("input");newCrew.placeholder="نام اکیپ جدید";const add=mButton("افزودن اکیپ",()=>{const name=newCrew.value.trim();if(!name){showSaveFeedback("نام اکیپ جدید را وارد کنید.",true);return;}if(s.extraCrews.includes(name)||manualCrews.includes(name)){showSaveFeedback("این اکیپ قبلاً اضافه شده است.",true);return;}s.extraCrews.push(name);showSaveFeedback("اکیپ اضافه شد. برای نگهداری، مبانی را ذخیره کنید.");drawCrews();newCrew.value="";});
+ function drawCrews(){
+  list.replaceChildren(mEl("p",null,manualCrews.join("، ")));
+  for(const name of s.extraCrews){
+   const row=mEl("div","catalog-action-row");
+   row.append(mEl("span",null,name),mButton("حذف",()=>{
+    s.extraCrews=s.extraCrews.filter(crew=>crew!==name);drawCrews();
+    showSaveFeedback("برای ثبت حذف، مبانی را ذخیره کنید.");
+   }));list.append(row);
+  }
+ }
+ drawCrews();crewBox.append(mEl("h3",null,"فهرست اکیپ‌های دستی"),list,newCrew,add);form.append(crewBox);
  form.append(mEl("h3",null,"کارانه ناظر محوری | سهم و ضرایب"));
  const names=new Set(Array.from(document.getElementById("supervisor").options).map(option=>option.value).filter(Boolean));
  for(const entry of entries){
@@ -316,7 +378,19 @@ function renderManualLayouts(panel){
   pattern.replaceChildren(new Option("انتخاب الگو",""),...manualPatternOptions().filter(name=>name!=="هاشور سرد و دوجزیی").map(name=>new Option(name,name)));
   if([...pattern.options].some(option=>option.value===selected))pattern.value=selected;
   const rows=customManualLayouts();
-  list.replaceChildren(rows.length?manualTable(["الگو","زیرالگو","واحد ثبت عملیات"],rows.map(row=>[row.pattern,row.subpattern||"—",row.unit])):mEl("p","hint","هنوز الگوی سفارشی تعریف نشده است."));
+  const table=manualTable(["الگو","زیرالگو","واحد ثبت عملیات","اقدام"],rows.map(row=>[row.pattern,row.subpattern||"—",row.unit,""]));
+  rows.forEach((row,index)=>table.tBodies[0].rows[index].lastElementChild.append(mButton("حذف",async event=>{
+   if(!confirm(row.subpattern?"این زیرالگو حذف شود؟":"الگو و زیرالگوهای سفارشی آن حذف شوند؟"))return;
+   const button=event.currentTarget;button.disabled=true;
+   try{
+    if(!LOCAL_DEMO)await warehouseRequest("manual-layouts/remove",null,row);
+    const remaining=customManualLayouts().filter(item=>item.pattern!==row.pattern||Boolean(row.subpattern&&item.subpattern!==row.subpattern));
+    localStorage.setItem(manualLayoutKey,JSON.stringify(remaining));
+    draw();document.getElementById("manual-panels").refreshLayouts?.();
+    showSaveFeedback("تعریف حذف شد.");
+   }catch(error){showSaveFeedback(error.message,true);button.disabled=false;}
+  })));
+  list.replaceChildren(rows.length?table:mEl("p","hint","هنوز الگوی سفارشی تعریف نشده است."));
  }
  function bind(form,label,build){
   const button=mEl("button","button primary",label);button.type="submit";form.append(button);
@@ -349,8 +423,23 @@ function renderAxialWageRates(panel){
  const rate=mInput(0,0,"0.01"),save=mEl("button","button primary","افزودن یا به‌روزرسانی مبنا"),list=mEl("div");
  const scope=()=>"axial";
  function showRates(){
-  const data=dualWageRates().filter(row=>row.workspace==="axial").map(row=>["محوری",row.operation,row.subpattern||"پیش‌فرض دوجزئی",row.unit||"مترمربع",row.rate]);
-  list.replaceChildren(manualTable(["اکیپ","الگو یا روش","زیرالگو","واحد محاسبه","نرخ (ریال)"],data));
+  const rates=dualWageRates().filter(row=>row.workspace==="axial");
+  const table=manualTable(["اکیپ","الگو یا روش","زیرالگو","واحد محاسبه","نرخ (ریال)","اقدام"],
+   rates.map(row=>["محوری",row.operation,row.subpattern||"پیش‌فرض دوجزئی",row.unit||"مترمربع",row.rate,""]));
+  rates.forEach((row,index)=>{
+   if(!row.subpattern)return;
+   table.tBodies[0].rows[index].lastElementChild.append(mButton("حذف",async event=>{
+    if(!confirm("تعرفه این زیرالگو حذف شود؟"))return;
+    const button=event.currentTarget;button.disabled=true;
+    try{
+     if(!LOCAL_DEMO)await warehouseRequest("operation-wage-rates/remove",null,row);
+     localStorage.setItem(dualWageKey,JSON.stringify(dualWageRates().filter(item=>
+      item.workspace!==row.workspace||item.operation!==row.operation||item.subpattern!==row.subpattern)));
+     showSubpatterns();showRates();showSaveFeedback("تعرفه حذف شد.");
+    }catch(error){showSaveFeedback(error.message,true);button.disabled=false;}
+   }));
+  });
+  list.replaceChildren(table);
  }
  function showRate(){
   const row=operationWageRule(scope(),operation.value,subpattern.value);

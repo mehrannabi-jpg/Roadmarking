@@ -14,7 +14,7 @@ from typing import Generator, Literal
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Response
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from sqlalchemy import Date, DateTime, Float, ForeignKey, Integer, JSON, Numeric, String, create_engine, func, select, inspect, text, update
+from sqlalchemy import Date, DateTime, Float, ForeignKey, Integer, JSON, Numeric, String, create_engine, delete, func, select, inspect, text, update
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError
@@ -992,6 +992,27 @@ def create_manual_layout(payload: ManualLayoutInput, _: User = Depends(require_a
     return {"pattern": row.pattern, "subpattern": row.subpattern, "unit": row.unit}
 
 
+@app.post("/api/warehouse/manual-layouts/remove")
+def remove_manual_layout(payload: ManualLayoutInput, _: User = Depends(require_admin), db: Session = Depends(get_db)):
+    query = delete(ManualLayout).where(ManualLayout.pattern == payload.pattern)
+    if payload.subpattern:
+        query = query.where(ManualLayout.subpattern == payload.subpattern)
+    db.execute(query)
+    db.commit()
+    return {"ok": True}
+
+
+@app.post("/api/warehouse/operation-wage-rates/remove")
+def remove_operation_wage_rate(payload: OperationWageRateInput, _: User = Depends(require_admin), db: Session = Depends(get_db)):
+    db.execute(delete(OperationWageRate).where(
+        OperationWageRate.workspace == payload.workspace,
+        OperationWageRate.operation == payload.operation,
+        OperationWageRate.subpattern == payload.subpattern,
+    ))
+    db.commit()
+    return {"ok": True}
+
+
 def region_project(db: Session, region: str | None, fallback: str = "") -> str:
     entry = db.get(RegionProject, region) if region else None
     return entry.project_code if entry is not None else fallback
@@ -1035,12 +1056,53 @@ def update_material_measures(payload: MaterialMeasuresUpdate, user: User = Depen
 @app.post("/api/warehouse/materials/packages", response_model=MaterialInput)
 def set_material_packages(payload: MaterialPackagesUpdate, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     require_permission(user, "manage_materials", "warehouse")
-    item = db.get(WarehouseMaterial, payload.name)
+    item = db.get(WarehouseMaterial, payload.name, with_for_update=True)
     if item is None:
         raise HTTPException(404, "قلم پیدا نشد")
-    item.packages = package_definitions(payload.packages)
+    packages = package_definitions(payload.packages)
+    package_keys = {(row["name"], Decimal(str(row["unit_weight_kg"]))) for row in packages}
+    previous_keys = {(row["name"], Decimal(str(row["unit_weight_kg"]))) for row in (item.packages or [])}
+    if user.role != "admin" and previous_keys - package_keys:
+        raise HTTPException(403, "حذف بسته‌بندی فقط در دسترس مدیر است")
+    item.packages = packages
     db.commit()
     return item
+
+
+class MaterialRemoval(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+
+
+@app.post("/api/warehouse/materials/remove")
+def remove_material(payload: MaterialRemoval, _: User = Depends(require_admin), db: Session = Depends(get_db)):
+    item = db.get(WarehouseMaterial, payload.name, with_for_update=True)
+    if item is None:
+        raise HTTPException(404, "قلم پیدا نشد")
+    ledger = db.scalar(select(WarehouseMovement.id).where(WarehouseMovement.material == item.name).limit(1))
+    balances = db.scalar(select(WarehouseBalance.material).where(WarehouseBalance.material == item.name).limit(1))
+    if ledger is not None or balances is not None:
+        raise HTTPException(409, "این قلم سابقه گردش یا موجودی دارد")
+    db.delete(item)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "این قلم در گردش انبار استفاده شده است") from None
+    return {"ok": True}
+
+
+@app.post("/api/warehouse/receipts/{receipt_id}/remove")
+def remove_pending_receipt(receipt_id: int, _: User = Depends(require_admin), db: Session = Depends(get_db)):
+    deleted = db.scalar(delete(WarehouseMovement).where(
+        WarehouseMovement.id == receipt_id,
+        WarehouseMovement.work_report_id.is_(None),
+        ((WarehouseMovement.kind == "received") & (WarehouseMovement.status == "pending"))
+        | ((WarehouseMovement.kind == "returned") & (WarehouseMovement.status == "return_pending")),
+    ).returning(WarehouseMovement.id))
+    if deleted is None:
+        raise HTTPException(409, "فقط رسید مستقل در انتظار تأیید قابل حذف است")
+    db.commit()
+    return {"ok": True}
 
 
 @app.get("/api/warehouse/movements", response_model=list[MovementOutput])
@@ -1050,6 +1112,7 @@ def warehouse_movements(
     project_code: str = Query(default="", max_length=120),
     region: str = Query(default="", max_length=120),
     before_id: int | None = Query(default=None, gt=0),
+    issued_on: date | None = None,
     kind: Literal["received", "consumed", "returned"] | None = None,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -1067,6 +1130,10 @@ def warehouse_movements(
         query = query.where(WarehouseMovement.kind == "received", WarehouseMovement.actor_id == user.id)
     elif kind:
         query = query.where(WarehouseMovement.kind == kind)
+    if issued_on:
+        day_start = datetime.combine(issued_on, datetime.min.time()) - timedelta(hours=3, minutes=30)
+        query = query.where(WarehouseMovement.created_at >= day_start,
+                            WarehouseMovement.created_at < day_start + timedelta(days=1))
     if before_id:
         query = query.where(WarehouseMovement.id < before_id)
     return db.scalars(query.order_by(WarehouseMovement.id.desc()).limit(200)).all()
