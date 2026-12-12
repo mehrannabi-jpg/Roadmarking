@@ -127,7 +127,8 @@ function updateAuthView() {
   document.getElementById("admin-panel").hidden = true;
   assignAxialSupervisor();
   if(LOCAL_DEMO) document.getElementById("login-panel").querySelector(".hint").textContent="نسخه آزمایشی بدون سرور. حساب‌ها: admin، warehouse، crew و technical. رمز هر حساب همان نام کاربری است. اطلاعات آزمایشی جداگانه ذخیره می‌شوند. مدیریت واقعی کاربران پس از اتصال سرور فعال است.";
-  const mode=accountWorkspaces(user).includes(crewMode())?crewMode():accountWorkspaces(user)[0];
+  const selectedMode=sessionStorage.getItem("roadmarking.crew.mode")||crewMode();
+  const mode=accountWorkspaces(user).includes(selectedMode)?selectedMode:accountWorkspaces(user)[0];
   const start=user?.role==="admin"?({admin:"admin",technical:"technical",manual:"manual-entry",warehouse:"warehouse"})[mode]||"entry":({technical:"technical",warehouse:"warehouse"})[mode]||"entry";
   showWorkspaceTab(start); updateSyncStatus(); if(!LOCAL_DEMO && user?.role==="admin") loadUsers(); else document.getElementById("user-list").replaceChildren();
 }
