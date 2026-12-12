@@ -3,9 +3,10 @@ name: Build Roadmarking Android APK
 on:
   workflow_dispatch:
   push:
-    branches: [main, v20-development, v20-wage-layout]
+    branches: [main, v20-development, v20-wage-layout, v20-roster-patch]
     paths:
       - 'frontend/**'
+      - 'Roadmarking-V20-roster.patch'
       - 'backend/**'
       - 'package.json'
       - 'capacitor.config.json'
@@ -24,6 +25,9 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      - name: Apply the published roster correction
+        if: github.ref_name == 'v20-roster-patch'
+        run: git apply --unidiff-zero --index Roadmarking-V20-roster.patch
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
