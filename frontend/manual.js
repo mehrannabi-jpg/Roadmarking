@@ -117,7 +117,6 @@ function initManual(){
  const lacquerLabel=mLabel("اجرای لاک",lacquer);
  const countedDual=()=>isCount&&isDualManual({pattern},{color:paint.value,component:name});
  const updateCoating=()=>{
-  lacquerLabel.hidden=!isDualManual({pattern},{color:paint.value,component:name})&&!lacquer.checked;
   unitArea.required=isCount&&(countedDual()||!manualWord(name));
   calc();
  };

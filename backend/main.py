@@ -139,6 +139,14 @@ class ManualPaintRate(Base):
     rate: Mapped[Decimal | None] = mapped_column(Numeric(18, 2), nullable=True)
 
 
+class ManualWageSupplements(Base):
+    __tablename__ = "manual_wage_supplements"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    lacquer_area: Mapped[float] = mapped_column(Float)
+    lacquer_count: Mapped[float] = mapped_column(Float)
+    glass: Mapped[float] = mapped_column(Float)
+
+
 class ManualLayout(Base):
     __tablename__ = "manual_layouts"
     pattern: Mapped[str] = mapped_column(String(120), primary_key=True)
@@ -927,6 +935,34 @@ def remove_manual_paint_rate(payload: ManualPaintRateKey, _: User = Depends(requ
     ))
     db.commit()
     return {**payload.model_dump(), "rate": None}
+
+
+class ManualWageSupplementsInput(BaseModel):
+    lacquer_area: float = Field(ge=0, le=100)
+    lacquer_count: float = Field(ge=0, le=100)
+    glass: float = Field(ge=0, le=100)
+
+
+@app.get("/api/warehouse/manual-wage-supplements")
+def get_manual_wage_supplements(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    require_permission(user, "view_wages", "technical")
+    row = db.get(ManualWageSupplements, 1)
+    if row is None:
+        return {"lacquer_area": 25, "lacquer_count": 10, "glass": 10}
+    return {"lacquer_area": row.lacquer_area, "lacquer_count": row.lacquer_count, "glass": row.glass}
+
+
+@app.post("/api/warehouse/manual-wage-supplements")
+def set_manual_wage_supplements(
+    payload: ManualWageSupplementsInput, _: User = Depends(require_admin), db: Session = Depends(get_db)
+):
+    values = payload.model_dump()
+    insert = sqlite_insert if db.bind.dialect.name == "sqlite" else postgres_insert
+    db.execute(insert(ManualWageSupplements).values(id=1, **values).on_conflict_do_update(
+        index_elements=["id"], set_=values
+    ))
+    db.commit()
+    return values
 
 
 class ManualLayoutInput(BaseModel):
