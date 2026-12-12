@@ -127,7 +127,9 @@ function updateAuthView() {
   document.getElementById("admin-panel").hidden = true;
   assignAxialSupervisor();
   if(LOCAL_DEMO) document.getElementById("login-panel").querySelector(".hint").textContent="نسخه آزمایشی بدون سرور. حساب‌ها: admin، warehouse، crew و technical. رمز هر حساب همان نام کاربری است. اطلاعات آزمایشی جداگانه ذخیره می‌شوند. مدیریت واقعی کاربران پس از اتصال سرور فعال است.";
-  showWorkspaceTab(user?.role==="warehouse"?"warehouse":technicalRole(user?.role)||(user?.role==="admin"&&crewMode()==="technical")?"technical":user?.role==="admin"&&crewMode()==="manual"?"manual-entry":"entry"); updateSyncStatus(); if(!LOCAL_DEMO && user?.role==="admin") loadUsers(); else document.getElementById("user-list").replaceChildren();
+  const mode=accountWorkspaces(user).includes(crewMode())?crewMode():accountWorkspaces(user)[0];
+  const start=user?.role==="admin"?({admin:"admin",technical:"technical",manual:"manual-entry",warehouse:"warehouse"})[mode]||"entry":({technical:"technical",warehouse:"warehouse"})[mode]||"entry";
+  showWorkspaceTab(start); updateSyncStatus(); if(!LOCAL_DEMO && user?.role==="admin") loadUsers(); else document.getElementById("user-list").replaceChildren();
 }
 async function login(event) {
   event.preventDefault();
@@ -148,7 +150,7 @@ async function login(event) {
   try {
     const response = await fetch(API_BASE + "/api/auth/login", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username: document.getElementById("login-username").value.trim(), password: document.getElementById("login-password").value })
+      body: JSON.stringify({ username: document.getElementById("login-username").value.trim(), password: document.getElementById("login-password").value, workspace: document.getElementById("crew-mode").value })
     });
     if (!(response.headers.get("content-type")||"").includes("application/json")) throw new Error("نشانی API صحیح نیست یا سرور راه‌اندازی نشده است.");
     const data = await response.json();
@@ -384,10 +386,11 @@ async function exportReportsExcel(selected){
  try{await saveXlsxFile([{name:"عملیات",rows:lines.map(row=>[...row.slice(0,12),...row.slice(24)]),totals:[18,21]},{name:"موجودی گزارش",rows:[[...headers.slice(0,5),...headers.slice(12,24)],...inventory],totals:[6,7,10,11,14,15]}],"roadmarking-"+jalaliToday().replaceAll("/","-")+".xlsx",document.getElementById("reports"));}catch(e){alert(e.message);}
 }
 async function loadReports(){
- const local=readReports();let remote=[];if(!currentUser()||currentUser().role==="warehouse")return;
+ const user=currentUser(),modes=accountWorkspaces(user);
+ const local=readReports();let remote=[];if(!user||!modes.some(mode=>["manual","axial","technical"].includes(mode)))return;
  try{centralWorkReports=await loadWorkReports();if(crewMode()==="technical"||technicalRole(currentUser().role))renderTechnical();
  if(document.querySelector('[data-tab="assigned"].active'))renderAssignedReports();}catch(error){if(crewMode()==="technical")showSaveFeedback(error.message,true);}
- if(API_BASE&&navigator.onLine&&token()){try{const response=await fetch(API_BASE+"/api/reports",{headers:authHeaders()});if(response.status===401){logout();throw new Error("نشست پایان یافته؛ دوباره وارد شوید.");}if(!response.ok)throw new Error("دریافت گزارش‌ها ناموفق بود");remote=await response.json();remoteReportsCache=remote;if(crewMode()==="technical")renderTechnical();await loadInventoryForDevice();updateOpeningBalances();}catch(error){statusEl.textContent=error.message||"گزارش‌های سرور دریافت نشدند.";}}
+ if(API_BASE&&navigator.onLine&&token()&&modes.some(mode=>["axial","technical"].includes(mode))){try{const response=await fetch(API_BASE+"/api/reports",{headers:authHeaders()});if(response.status===401){logout();throw new Error("نشست پایان یافته؛ دوباره وارد شوید.");}if(!response.ok)throw new Error("دریافت گزارش‌ها ناموفق بود");remote=await response.json();remoteReportsCache=remote;if(crewMode()==="technical")renderTechnical();await loadInventoryForDevice();updateOpeningBalances();}catch(error){statusEl.textContent=error.message||"گزارش‌های سرور دریافت نشدند.";}}
  renderReports(local,remote);updateSyncStatus();
 }
 async function loadInventoryForDevice(){
@@ -459,7 +462,7 @@ form.addEventListener("submit",async event=>{
  finally{submit.disabled=false;}
 });
 document.getElementById("report-date").value=jalaliToday();
-mountAccountSettings();addRow();Promise.all([loadRegionProjects(),loadReportPeople().catch(()=>{})]).then(()=>{updateAuthView();loadReports();});updateOpeningBalances();updateTotals();
+mountWorkspaceChoice();mountAccountSettings();addRow();Promise.all([loadRegionProjects(),loadReportPeople().catch(()=>{})]).then(()=>{updateAuthView();loadReports();});updateOpeningBalances();updateTotals();
 
 const passwordToggle=document.getElementById("toggle-password");if(passwordToggle){passwordToggle.onclick=()=>{const p=document.getElementById("login-password"),show=p.type==="password";p.type=show?"text":"password";passwordToggle.textContent=show?"پنهان":"نمایش";passwordToggle.setAttribute("aria-pressed",String(show));};}
 

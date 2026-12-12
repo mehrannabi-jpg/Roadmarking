@@ -1,24 +1,61 @@
 const roleNames={admin:"مدیر اجرا",manager:"سراکیپ / مسئول خط‌کشی",supervisor:"ناظر",operator:"اپراتور",warehouse:"انبار",viewer:"مشاهده‌گر",technical:"کارشناس دفتر فنی",technical_lead:"سرپرست دفتر فنی"};
+const workspaceNames={admin:"مدیر اجرا",technical:"دفتر فنی",axial:"اکیپ محوری",manual:"اکیپ دستی",warehouse:"انبار"};
+const roleWorkspaces={admin:["admin","technical","axial","manual","warehouse"],manager:["manual"],supervisor:["axial"],
+ operator:["axial","manual"],viewer:["axial","manual"],technical:["technical"],technical_lead:["technical"],warehouse:["warehouse"]};
+function accountWorkspaces(user){
+ const defaults=roleWorkspaces[user?.role]||[];
+ return user?.role==="admin"||user?.workspace_access==null?defaults:defaults.filter(mode=>user.workspace_access.includes(mode));
+}
+function mountWorkspaceChoice(){
+ const choice=document.getElementById("crew-mode"),selected=choice.value;
+ choice.replaceChildren(...Object.entries(workspaceNames).map(([key,title])=>new Option(title,key)));
+ choice.value=selected||"axial";
+}
 async function loadUsers(){
  const box=document.getElementById("user-list");if(!currentUser()||currentUser().role!=="admin")return;
  try{const r=await fetch(API_BASE+"/api/admin/operators",{headers:authHeaders()});if(!r.ok)throw Error("دریافت کاربران ناموفق بود");const users=await r.json();box.replaceChildren();
  for(const u of users){const row=document.createElement("div");row.style.cssText="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0";const name=document.createElement("span");name.textContent=u.display_name+" ("+u.username+") "+(u.registration_pending?"در انتظار تأیید":u.active?"فعال":"غیرفعال");row.append(name);
- const select=document.createElement("select");for(const [v,t] of Object.entries(roleNames)){const o=new Option(t,v);select.add(o);}select.value=u.role;select.disabled=u.role==="admin";row.append(select);
- const change=async payload=>{try{const res=await fetch(API_BASE+"/api/admin/users/"+u.id,{method:"POST",headers:authHeaders({"Content-Type":"application/json"}),body:JSON.stringify(payload)});if(!res.ok)throw Error(apiSaveError(await res.json()));await loadUsers();showSaveFeedback("تغییر حساب ذخیره شد.");return true;}catch(e){document.getElementById("operator-message").textContent=e.message;showSaveFeedback(e.message,true);return false;}};
- const scope=document.createElement("select"),scopeLabel=document.createElement("label");
- scopeLabel.textContent="گزارش‌های قابل مشاهده";
- scope.append(new Option("پیش‌فرض نقش",""),new Option("فقط گزارش‌های خودش","own"),new Option("همه گزارش‌ها","all"));
+ const select=document.createElement("select");
+ for(const [role,title] of Object.entries(roleNames))select.add(new Option(title,role));
+ select.value=u.role;select.disabled=u.role==="admin";row.append(mLabel("نقش",select));
+ const scope=mSelect([]);scope.required=false;
+ scope.add(new Option("پیش‌فرض نقش",""));
+ scope.add(new Option("فقط گزارش‌های خودش","own"));
+ scope.add(new Option("همه گزارش‌ها","all"));
  scope.value=u.report_scope??"";
- scope.disabled=u.role==="admin"||u.role==="warehouse";
- scope.onchange=async()=>{
-  scope.disabled=true;
-  if(!await change({report_scope:scope.value||null})){
-   scope.value=u.report_scope??"";
-   scope.disabled=false;
-  }
+ const modes=mEl("fieldset");modes.append(mEl("legend",null,"محیط‌های مجاز"));
+ let inputs=[];
+ function syncOptions(){
+  modes.querySelectorAll("label").forEach(label=>label.remove());
+  inputs=roleWorkspaces[select.value].map(mode=>{
+   const input=mEl("input");input.type="checkbox";input.value=mode;
+   input.checked=select.value!==u.role||accountWorkspaces(u).includes(mode);
+   input.disabled=select.value==="admin";
+   modes.append(mLabel(workspaceNames[mode],input));
+   return input;
+  });
+  const own=["manager","supervisor"].includes(select.value);
+  scope.disabled=own||["admin","warehouse"].includes(select.value);
+  if(own)scope.value="own";
+ }
+ select.onchange=syncOptions;syncOptions();row.append(modes,mLabel("گزارش‌های قابل مشاهده",scope));
+ const change=async payload=>{
+  try{
+   const response=await fetch(API_BASE+"/api/admin/users/"+u.id,{method:"POST",headers:authHeaders({"Content-Type":"application/json"}),body:JSON.stringify(payload)});
+   if(!response.ok)throw Error(apiSaveError(await response.json()));
+   await loadUsers();showSaveFeedback("تنظیمات حساب ذخیره شد.");return true;
+  }catch(error){showSaveFeedback(error.message,true);return false;}
  };
- scopeLabel.append(scope);row.append(scopeLabel);
- select.onchange=()=>change({role:select.value});const toggle=document.createElement("button");toggle.type="button";toggle.textContent=u.registration_pending?"تأیید ثبت‌نام":u.active?"غیرفعال":"فعال";toggle.disabled=u.role==="admin";toggle.onclick=()=>change({active:!u.active});row.append(toggle);const pass=document.createElement("input");pass.type="password";pass.placeholder="رمز جدید";pass.autocomplete="new-password";const save=document.createElement("button");save.type="button";save.textContent="تغییر رمز";save.onclick=async()=>{if(pass.value.length<10){showSaveFeedback("رمز جدید باید حداقل ۱۰ نویسه داشته باشد.",true);return;}save.disabled=true;if(await change({password:pass.value}))pass.value="";save.disabled=false;};row.append(pass,save);box.append(row);}
+ const settings=()=>({role:select.value,report_scope:scope.value||null,workspace_access:inputs.filter(input=>input.checked).map(input=>input.value)});
+ const save=mButton("ذخیره دسترسی‌ها",async()=>{save.disabled=true;if(!await change(settings()))save.disabled=false;});
+ const toggle=mButton(u.registration_pending?"تأیید ثبت‌نام":u.active?"غیرفعال":"فعال",async()=>{
+  toggle.disabled=true;
+  const payload=u.active?{active:false}:{...settings(),active:true};
+  if(!await change(payload))toggle.disabled=false;
+ });
+ save.disabled=toggle.disabled=u.role==="admin";
+ row.append(save,toggle);box.append(row);}
+
  }catch(e){box.textContent=e.message;}
 }
 function chooseMapPoint(row,kind){
@@ -109,7 +146,24 @@ function showWorkspaceTab(tab,warehouseFilter){
  const user=currentUser(),nav=document.getElementById("workspace-tabs");
  if(!nav)return;
  const role=user?.role,admin=role==="admin",warehouseOnly=role==="warehouse",tech=technicalRole(role);
- const manualMode=role==="manager"||(role!=="supervisor"&&crewMode()==="manual");
+ const modes=accountWorkspaces(user);
+ const mode=modes.includes(crewMode())?crewMode():modes[0];
+ let moduleNav=document.getElementById("execution-workspaces");
+ if(!moduleNav){
+  moduleNav=mEl("nav","workspace-tabs");moduleNav.id="execution-workspaces";
+  moduleNav.setAttribute("aria-label","محیط‌های مدیر اجرا");nav.before(moduleNav);
+ }
+ moduleNav.hidden=!admin;
+ moduleNav.replaceChildren();
+ if(admin){
+  const sections=[["admin","admin"],["technical","technical"],["axial","entry"],["manual","manual-entry"],["warehouse","warehouse"]];
+  const activeSection=({entry:"axial",reports:"axial","manual-entry":"manual","manual-reports":"manual"})[tab]||tab;
+  for(const [area,key] of sections){
+   const button=mButton(workspaceNames[area],()=>showWorkspaceTab(key));
+   button.classList.toggle("active",area===activeSection);button.setAttribute("aria-pressed",String(area===activeSection));moduleNav.append(button);
+  }
+ }
+ const manualMode=mode==="manual";
  const available=new Map();
  if(user){
   if(admin){
@@ -117,13 +171,13 @@ function showWorkspaceTab(tab,warehouseFilter){
    available.set("manual-entry","ثبت عملیات دستی");
    available.set("reports","گزارش محوری");
    available.set("manual-reports","گزارش دستی");
-  }else if(!warehouseOnly&&!tech){
+  }else if(!warehouseOnly&&!tech&&["manual","axial"].includes(mode)){
    if(["operator","manager","supervisor"].includes(role))available.set("entry","ثبت عملیات");
    available.set("reports","گزارش‌های من");
   }
-  if(role==="supervisor")available.set("assigned","گزارش اکیپ‌های من");
-  available.set("warehouse","انبار");
-  if(admin||tech)available.set("technical","دفتر فنی");
+  if(role==="supervisor"&&modes.includes("axial"))available.set("assigned","گزارش اکیپ‌های من");
+  if(admin||modes.some(item=>["manual","axial","warehouse"].includes(item)))available.set("warehouse","انبار");
+  if(modes.includes("technical"))available.set("technical","دفتر فنی");
   if(admin)available.set("admin","مدیر اجرا");
   if(!LOCAL_DEMO&&API_BASE)available.set("account","حساب کاربری");
  }
@@ -136,6 +190,7 @@ function showWorkspaceTab(tab,warehouseFilter){
   const key=button.dataset.tab;
   button.hidden=!available.has(key);
   if(!button.hidden)button.textContent=available.get(key);
+  if(admin&&["admin","technical","warehouse","manual-entry","entry"].includes(key))button.hidden=true;
   button.classList.toggle("active",key===tab);
   button.setAttribute("aria-pressed",String(key===tab));
   button.onclick=()=>showWorkspaceTab(key);

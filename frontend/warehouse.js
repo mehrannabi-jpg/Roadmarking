@@ -139,10 +139,11 @@ function renderWarehouse(initial={}){
  panel.replaceChildren();
  const warehouseOnly=user.role==="warehouse";
  const canDeliver=["admin","warehouse"].includes(user.role);
- const type=mEl("select");
- type.add(new Option("اکیپ دستی","manual"));
- type.add(new Option("ماشین محوری","axial"));
- type.value=initial.crew_type||(crewMode()==="manual"?"manual":"axial");
+ const type=mEl("select"),modes=accountWorkspaces(user);
+ const stockModes=modes.includes("warehouse")?["manual","axial"]:modes.filter(mode=>["manual","axial"].includes(mode));
+ for(const mode of stockModes)type.add(new Option(mode==="manual"?"اکیپ دستی":"ماشین محوری",mode));
+ type.value=[initial.crew_type,crewMode()].find(mode=>stockModes.includes(mode))||stockModes[0];
+ type.disabled=stockModes.length===1;
  const destination=mSelect([],"انتخاب اکیپ یا دستگاه");
  const group=warehouseGroupSelect();
  const material=mSelect([],"انتخاب قلم");
@@ -180,6 +181,11 @@ function renderWarehouse(initial={}){
  const unitOf=name=>itemOf(name)?.unit||"";
 
  function fillDestinations(){
+  if(user.role==="manager"){
+   destination.replaceChildren(new Option(user.display_name,user.display_name));
+   destination.disabled=true;
+   return;
+  }
   const names=type.value==="manual"?[...new Set([...manualCrews,...(payRead().extraCrews||[]),...peopleDirectory.filter(person=>person.role==="manager").map(person=>person.name)])]:Array.from(document.getElementById("device-name").options,o=>o.value).filter(Boolean);
   destination.replaceChildren(new Option("انتخاب اکیپ یا ماشین",""),...names.map(name=>new Option(name,name)));
  }
