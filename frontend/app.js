@@ -62,6 +62,49 @@ function mountRegistration(){
  document.getElementById("register-form").addEventListener("submit",registerAccount);
 }
 
+let peopleDirectory=[];
+const technicalRole=role=>["technical","technical_lead"].includes(role);
+async function loadReportPeople(){
+ peopleDirectory=[];
+ if(!currentUser()||LOCAL_DEMO||!API_BASE)return;
+ const response=await fetch(API_BASE+"/api/auth/report-people",{headers:authHeaders()});
+ if(response.ok)peopleDirectory=await response.json();
+}
+function assignAxialSupervisor(){
+ const input=document.getElementById("supervisor"),user=currentUser();
+ if(!input.dataset.originalOptions)input.dataset.originalOptions=input.innerHTML;
+ input.innerHTML=input.dataset.originalOptions;
+ input.disabled=false;
+ if(user?.role==="supervisor"){
+  input.replaceChildren(new Option(user.display_name,user.display_name));
+  input.disabled=true;
+ }else if(user?.role==="admin"&&peopleDirectory.some(person=>person.role==="supervisor")){
+  input.replaceChildren(new Option("انتخاب ناظر",""),...peopleDirectory.filter(person=>person.role==="supervisor").map(person=>new Option(person.name,person.name)));
+ }
+}
+function mountAccountSettings(){
+ const panel=mEl("section","panel");panel.id="account-panel";panel.hidden=true;
+ const form=mEl("form","grid"),current=mEl("input"),next=mEl("input"),confirm=mEl("input");
+ for(const input of [current,next,confirm]){input.type="password";input.required=true;input.maxLength=200;}
+ current.autocomplete="current-password";
+ next.autocomplete=confirm.autocomplete="new-password";next.minLength=confirm.minLength=10;
+ const save=mEl("button","button primary","ذخیره رمز جدید"),message=mEl("p");message.setAttribute("role","status");
+ form.append(mLabel("رمز فعلی یا کد ورود",current),mLabel("رمز جدید",next),mLabel("تکرار رمز جدید",confirm),save,message);
+ panel.append(mEl("h2",null,"تغییر رمز عبور"),form);
+ document.getElementById("session-panel").after(panel);
+ form.onsubmit=async event=>{
+  event.preventDefault();
+  if(next.value!==confirm.value){message.textContent="دو رمز جدید یکسان نیستند.";return;}
+  if(save.disabled)return;
+  save.disabled=true;
+  try{
+   const response=await fetch(API_BASE+"/api/auth/password",{method:"POST",headers:authHeaders({"Content-Type":"application/json"}),body:JSON.stringify({current_password:current.value,new_password:next.value})});
+   if(!response.ok)throw Error(apiSaveError(await response.json()));
+   form.reset();message.textContent="رمز جدید ذخیره شد.";showSaveFeedback(message.textContent);
+  }catch(error){message.textContent=error.message;}finally{save.disabled=false;}
+ };
+}
+
 function updateAuthView() {
   const user = currentUser();
   document.getElementById("login-panel").hidden = !!user;
@@ -82,11 +125,9 @@ function updateAuthView() {
   if(user && crewMode()==="manual") initManual();
   document.getElementById("session-name").textContent = user ? user.display_name + " (" + (roleNames[user.role]||user.role) + ")" : ""; form.closest("section").hidden=!!user&&!["admin","operator","manager","supervisor"].includes(user.role);
   document.getElementById("admin-panel").hidden = true;
-  const supervisorInput = document.getElementById("supervisor");
-  supervisorInput.readOnly = false;
-  supervisorInput.placeholder = "";
+  assignAxialSupervisor();
   if(LOCAL_DEMO) document.getElementById("login-panel").querySelector(".hint").textContent="نسخه آزمایشی بدون سرور. حساب‌ها: admin، warehouse، crew و technical. رمز هر حساب همان نام کاربری است. اطلاعات آزمایشی جداگانه ذخیره می‌شوند. مدیریت واقعی کاربران پس از اتصال سرور فعال است.";
-  showWorkspaceTab(user?.role==="warehouse"||crewMode()==="warehouse"?"warehouse":"entry"); updateSyncStatus(); if(!LOCAL_DEMO && user?.role==="admin") loadUsers(); else document.getElementById("user-list").replaceChildren();
+  showWorkspaceTab(user?.role==="warehouse"?"warehouse":technicalRole(user?.role)||(user?.role==="admin"&&crewMode()==="technical")?"technical":user?.role==="admin"&&crewMode()==="manual"?"manual-entry":"entry"); updateSyncStatus(); if(!LOCAL_DEMO && user?.role==="admin") loadUsers(); else document.getElementById("user-list").replaceChildren();
 }
 async function login(event) {
   event.preventDefault();
@@ -116,7 +157,7 @@ async function login(event) {
     sessionStorage.setItem(USER_KEY, JSON.stringify(data.user));
     document.getElementById("login-form").reset();
     message.textContent = "";
-    await loadRegionProjects();
+    await Promise.all([loadRegionProjects(),loadReportPeople().catch(()=>{})]);
     updateAuthView();
     await loadReports();
   } catch (error) { message.textContent = error.message || "ارتباط با سرور برقرار نشد."; }
@@ -147,6 +188,8 @@ async function registerAccount(event){
 }
 
 function logout() {
+  peopleDirectory=[];
+  document.getElementById("account-panel")?.querySelector("form").reset();
   axialWarehouseStock=null;
   centralWorkReports=[];
   for(const key of Object.keys(workDrafts))delete workDrafts[key];
@@ -309,7 +352,7 @@ function printReport(report,autoPrint){
  const doc='<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><title>گزارش خط‌کشی</title><style>@page{size:A4 landscape;margin:8mm}*{box-sizing:border-box}body{font-family:Tahoma,Arial,sans-serif;color:#17251e;font-size:10px;direction:rtl}h1{text-align:center;font-size:17px;margin:0 0 12px}.meta,.stock{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:8px 0}.meta div,.stock div{border:1px solid #bbb;padding:6px}.stock{grid-template-columns:repeat(4,1fr)}table{width:100%;border-collapse:collapse;margin:10px 0}th,td{border:1px solid #888;padding:4px 3px;text-align:center;font-size:9px}th{background:#e8eee9}.sum{font-weight:bold;border:1px solid #888;padding:7px;margin-top:7px}</style></head><body><h1>گزارش روزانه عملیات خط‌کشی معابر</h1>'+
  '<div class="meta"><div>تاریخ: '+isoToJalali(report.report_date)+'</div><div>دستگاه: '+escapeHtml(report.device_name||'—')+'</div><div>منطقه: '+escapeHtml(report.region||'—')+'</div><div>کد پروژه: '+escapeHtml(projectCode(report))+'</div><div>اپراتور: '+escapeHtml(report.operator||'—')+'</div><div>کمک‌اپراتور: '+escapeHtml(report.assistant_operator||'—')+'</div><div>ناظر: '+escapeHtml(report.supervisor_name||'—')+'</div><div>اکیپ خط‌نگهدار: '+escapeHtml(report.line_maintenance_team||'—')+'</div><div>تعداد نفرات: '+fa(report.line_maintenance_count||0)+'</div><div>خودرو: '+(report.vehicle_passenger?'سواری ':'')+(report.vehicle_nissan?'نیسان':'')+'</div></div>'+
  '<div class="stock"><div>سفید؛ قبلی: '+fa(report.white_opening)+'</div><div>سفید؛ دریافتی: '+fa(report.white_received)+'</div><div>سفید؛ مصرف: '+fa(report.white_consumed)+'</div><div>سفید؛ مانده: '+fa(report.white_balance)+'</div><div>زرد؛ قبلی: '+fa(report.yellow_opening)+'</div><div>زرد؛ دریافتی: '+fa(report.yellow_received)+'</div><div>زرد؛ مصرف: '+fa(report.yellow_consumed)+'</div><div>زرد؛ مانده: '+fa(report.yellow_balance)+'</div><div>تینر؛ قبلی: '+fa(report.thinner_opening)+'</div><div>تینر؛ دریافتی: '+fa(report.thinner_received)+'</div><div>تینر؛ مصرف: '+fa(report.thinner_consumed)+'</div><div>تینر؛ مانده: '+fa(report.thinner_balance)+'</div></div>'+
- '<table><thead><tr><th>ردیف</th><th>آدرس</th><th>عرض</th><th>رنگ</th><th>نوع</th><th>تعداد</th><th>هر خط</th><th>مجموع</th><th>پر</th><th>خالی</th><th>مفید</th><th>GPS شروع</th><th>GPS پایان</th><th>قلم مصرفی</th><th>افزودنی‌ها</th></tr></thead><tbody>'+rowsHtml+'</tbody></table><div class="sum">جمع کل طول مفید: '+fa(effectiveTotal(report.items))+' متر</div><div class="sum">میانگین مصرف سفید: '+(whiteAvg===null?'—':fa(whiteAvg)+' گرم/متر')+' | میانگین مصرف زرد: '+(yellowAvg===null?'—':fa(yellowAvg)+' گرم/متر')+'</div>'+(report.paint_rates?.length?paintRatesTable(report.paint_rates).outerHTML:'')+'</body></html>';
+ '<table><thead><tr><th>ردیف</th><th>آدرس</th><th>عرض</th><th>رنگ</th><th>نوع</th><th>تعداد</th><th>هر خط</th><th>مجموع</th><th>پر</th><th>خالی</th><th>مفید</th><th>GPS شروع</th><th>GPS پایان</th><th>قلم مصرفی</th><th>افزودنی‌ها</th></tr></thead><tbody>'+rowsHtml+'</tbody></table><div class="sum">جمع کل طول مفید: '+fa(effectiveTotal(report.items))+' متر</div><div class="sum">میانگین مصرف سفید: '+(whiteAvg===null?'—':fa(whiteAvg)+' گرم/متر')+' | میانگین مصرف زرد: '+(yellowAvg===null?'—':fa(yellowAvg)+' گرم/متر')+'</div>'+(report.paint_rates?.length?paintRatesTable(report.paint_rates).outerHTML:'')+reportSignatureTable(report).outerHTML+'</body></html>';
  const overlay=document.createElement('div');overlay.className='print-overlay';
  const toolbar=document.createElement('div');toolbar.className='print-toolbar';
  const label=document.createElement('strong');label.textContent='پیش‌نمایش گزارش';
@@ -342,7 +385,8 @@ async function exportReportsExcel(selected){
 }
 async function loadReports(){
  const local=readReports();let remote=[];if(!currentUser()||currentUser().role==="warehouse")return;
- try{centralWorkReports=await loadWorkReports();if(crewMode()==="technical"||currentUser().role==="technical")renderTechnical();}catch(error){if(crewMode()==="technical")showSaveFeedback(error.message,true);}
+ try{centralWorkReports=await loadWorkReports();if(crewMode()==="technical"||technicalRole(currentUser().role))renderTechnical();
+ if(document.querySelector('[data-tab="assigned"].active'))renderAssignedReports();}catch(error){if(crewMode()==="technical")showSaveFeedback(error.message,true);}
  if(API_BASE&&navigator.onLine&&token()){try{const response=await fetch(API_BASE+"/api/reports",{headers:authHeaders()});if(response.status===401){logout();throw new Error("نشست پایان یافته؛ دوباره وارد شوید.");}if(!response.ok)throw new Error("دریافت گزارش‌ها ناموفق بود");remote=await response.json();remoteReportsCache=remote;if(crewMode()==="technical")renderTechnical();await loadInventoryForDevice();updateOpeningBalances();}catch(error){statusEl.textContent=error.message||"گزارش‌های سرور دریافت نشدند.";}}
  renderReports(local,remote);updateSyncStatus();
 }
@@ -403,6 +447,7 @@ form.addEventListener("submit",async event=>{
   report.synced=true;
   reports.push(report);saveReports(reports);
   form.reset();
+  assignAxialSupervisor();
   document.getElementById("report-date").value=jalaliToday();
   document.getElementById("device-name").value=report.device_name;
   rows.replaceChildren();addRow();
@@ -414,7 +459,7 @@ form.addEventListener("submit",async event=>{
  finally{submit.disabled=false;}
 });
 document.getElementById("report-date").value=jalaliToday();
-addRow();loadRegionProjects().then(()=>{updateAuthView();loadReports();});updateOpeningBalances();updateTotals();
+mountAccountSettings();addRow();Promise.all([loadRegionProjects(),loadReportPeople().catch(()=>{})]).then(()=>{updateAuthView();loadReports();});updateOpeningBalances();updateTotals();
 
 const passwordToggle=document.getElementById("toggle-password");if(passwordToggle){passwordToggle.onclick=()=>{const p=document.getElementById("login-password"),show=p.type==="password";p.type=show?"text":"password";passwordToggle.textContent=show?"پنهان":"نمایش";passwordToggle.setAttribute("aria-pressed",String(show));};}
 

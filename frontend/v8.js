@@ -1,4 +1,4 @@
-const roleNames={admin:"مدیر",manager:"سراکیپ / مسئول خط‌کشی",supervisor:"ناظر",operator:"اپراتور",warehouse:"انبار",viewer:"مشاهده‌گر",technical:"دفتر فنی"};
+const roleNames={admin:"مدیر اجرا",manager:"سراکیپ / مسئول خط‌کشی",supervisor:"ناظر",operator:"اپراتور",warehouse:"انبار",viewer:"مشاهده‌گر",technical:"کارشناس دفتر فنی",technical_lead:"سرپرست دفتر فنی"};
 async function loadUsers(){
  const box=document.getElementById("user-list");if(!currentUser()||currentUser().role!=="admin")return;
  try{const r=await fetch(API_BASE+"/api/admin/operators",{headers:authHeaders()});if(!r.ok)throw Error("دریافت کاربران ناموفق بود");const users=await r.json();box.replaceChildren();
@@ -91,18 +91,81 @@ async function saveXlsxFile(rows,name,target){
  const old=target.querySelector(".xlsx-download");if(old)old.remove();const url=URL.createObjectURL(blob),link=document.createElement("a");link.className="button secondary xlsx-download";link.href=url;link.download=name;link.textContent="دانلود فایل XLSX";target.prepend(link);link.click();setTimeout(()=>URL.revokeObjectURL(url),600000);
 }
 
-function showWorkspaceTab(tab,warehouseFilter){
- const u=currentUser(),nav=document.getElementById("workspace-tabs");if(!nav)return;const warehouseOnly=u?.role==="warehouse";if(warehouseOnly)tab="warehouse";
- for(const button of nav.querySelectorAll("button"))button.hidden=warehouseOnly&&button.dataset.tab!=="warehouse";
-nav.hidden=!u;const admin=!!u&&u.role==="admin";document.getElementById("admin-tab").hidden=!admin;if(tab==="admin"&&!admin)tab="entry";if(u&&!["admin","operator","manager","supervisor"].includes(u.role)&&tab==="entry")tab="reports";
- for(const b of nav.querySelectorAll("button")){b.classList.toggle("active",b.dataset.tab===tab);b.setAttribute("aria-pressed",String(b.dataset.tab===tab));b.onclick=()=>showWorkspaceTab(b.dataset.tab);}
- const technical=document.getElementById("technical-panels");const techMode=!warehouseOnly&&(crewMode()==="technical"||u?.role==="technical");if(techMode&&tab!=="admin"&&tab!=="warehouse")tab="reports";for(const b of nav.querySelectorAll("button")){if(b.dataset.tab==="entry")b.hidden=techMode||u?.role==="warehouse";b.classList.toggle("active",b.dataset.tab===tab);b.setAttribute("aria-pressed",String(b.dataset.tab===tab));}technical.hidden=!u||!techMode||tab!=="reports"||!["admin","technical"].includes(u.role);if(!technical.hidden)renderTechnical();const axial=document.getElementById("app-panels"),manual=document.getElementById("manual-panels");axial.hidden=!u||techMode||crewMode()!=="axial"||!["entry","reports"].includes(tab);manual.hidden=!u||techMode||crewMode()!=="manual"||!["entry","reports"].includes(tab);
- const warehouse=document.getElementById("warehouse-panel");warehouse.hidden=!u||tab!=="warehouse";if(warehouse.hidden)warehouse.replaceChildren();else renderWarehouse(warehouseFilter);
- document.getElementById("report-form").closest("section").hidden=tab!=="entry";document.getElementById("reports").closest("section").hidden=tab!=="reports";
- const entry=manual.querySelector(".manual-entry-panel"),reports=manual.querySelector(".manual-reports-panel");if(entry)entry.hidden=tab!=="entry";if(reports)reports.hidden=tab!=="reports";
- if(u&&tab==="entry"&&crewMode()==="axial")refreshAxialWarehouse();
- const ap=document.getElementById("admin-panel");ap.hidden=!u||!admin||tab!=="admin";let notice=document.getElementById("demo-admin-notice");if(!notice){notice=document.createElement("p");notice.id="demo-admin-notice";notice.textContent="مدیریت واقعی حساب‌ها پس از اتصال به سرور فعال می‌شود.";ap.prepend(notice);}notice.hidden=!LOCAL_DEMO;document.getElementById("operator-form").hidden=LOCAL_DEMO;
+function renderAssignedReports(){
+ const panel=document.getElementById("assigned-panel"),user=currentUser();
+ panel.replaceChildren(mEl("h2",null,"گزارش‌های اکیپ‌های ارجاع‌شده به من"));
+ const assigned=centralWorkReports.filter(work=>work.crew_type==="manual"&&work.report.supervisor_id===user.id);
+ for(const work of assigned){
+  const report=work.report;
+  panel.append(reportSummary([report.date,report.crew,report.report_no,report.region],[
+   ["نمایش",()=>previewManualReport(workReportCard(work))],
+   ["چاپ / PDF",()=>previewManualReport(workReportCard(work),true)]
+  ]));
+ }
+ if(!assigned.length)panel.append(mEl("p","hint","هنوز گزارشی به شما ارجاع نشده است."));
 }
+
+function showWorkspaceTab(tab,warehouseFilter){
+ const user=currentUser(),nav=document.getElementById("workspace-tabs");
+ if(!nav)return;
+ const role=user?.role,admin=role==="admin",warehouseOnly=role==="warehouse",tech=technicalRole(role);
+ const manualMode=role==="manager"||(role!=="supervisor"&&crewMode()==="manual");
+ const available=new Map();
+ if(user){
+  if(admin){
+   available.set("entry","ثبت عملیات محوری");
+   available.set("manual-entry","ثبت عملیات دستی");
+   available.set("reports","گزارش محوری");
+   available.set("manual-reports","گزارش دستی");
+  }else if(!warehouseOnly&&!tech){
+   if(["operator","manager","supervisor"].includes(role))available.set("entry","ثبت عملیات");
+   available.set("reports","گزارش‌های من");
+  }
+  if(role==="supervisor")available.set("assigned","گزارش اکیپ‌های من");
+  available.set("warehouse","انبار");
+  if(admin||tech)available.set("technical","دفتر فنی");
+  if(admin)available.set("admin","مدیر اجرا");
+  if(!LOCAL_DEMO&&API_BASE)available.set("account","حساب کاربری");
+ }
+ if(!available.has(tab))tab=available.keys().next().value;
+ for(const [key,label] of available){
+  if(nav.querySelector('[data-tab="'+key+'"]'))continue;
+  const button=mButton(label,()=>showWorkspaceTab(key));button.dataset.tab=key;nav.append(button);
+ }
+ for(const button of nav.querySelectorAll("button")){
+  const key=button.dataset.tab;
+  button.hidden=!available.has(key);
+  if(!button.hidden)button.textContent=available.get(key);
+  button.classList.toggle("active",key===tab);
+  button.setAttribute("aria-pressed",String(key===tab));
+  button.onclick=()=>showWorkspaceTab(key);
+ }
+ nav.hidden=!user;
+ const manualEntry=tab==="manual-entry"||(tab==="entry"&&manualMode&&!admin);
+ const manualReports=tab==="manual-reports"||(tab==="reports"&&manualMode&&!admin);
+ const axialEntry=tab==="entry"&&!manualEntry,axialReports=tab==="reports"&&!manualReports;
+ const axial=document.getElementById("app-panels"),manual=document.getElementById("manual-panels");
+ const techPanel=document.getElementById("technical-panels"),warehouse=document.getElementById("warehouse-panel"),adminPanel=document.getElementById("admin-panel");
+ let assigned=document.getElementById("assigned-panel");
+ if(!assigned){assigned=mEl("section","panel");assigned.id="assigned-panel";axial.after(assigned);}
+ assigned.hidden=tab!=="assigned";if(!assigned.hidden)renderAssignedReports();
+ const account=document.getElementById("account-panel");if(account)account.hidden=tab!=="account";
+ axial.hidden=!(axialEntry||axialReports);manual.hidden=!(manualEntry||manualReports);
+ if(!manual.hidden)initManual();
+ techPanel.hidden=tab!=="technical";if(!techPanel.hidden)renderTechnical();
+ warehouse.hidden=tab!=="warehouse";
+ if(warehouse.hidden)warehouse.replaceChildren();else renderWarehouse(warehouseFilter);
+ document.getElementById("report-form").closest("section").hidden=!axialEntry;
+ document.getElementById("reports").closest("section").hidden=!axialReports;
+ const entry=manual.querySelector(".manual-entry-panel"),reports=manual.querySelector(".manual-reports-panel");
+ if(entry)entry.hidden=!manualEntry;if(reports){reports.hidden=!manualReports;if(manualReports)manual.refreshReports?.();}
+ if(axialEntry)refreshAxialWarehouse();
+ adminPanel.hidden=tab!=="admin";if(!adminPanel.hidden&&!LOCAL_DEMO)loadUsers();
+ document.getElementById("operator-form").hidden=LOCAL_DEMO;
+ const roleSelect=document.getElementById("new-role");
+ if(![...roleSelect.options].some(option=>option.value==="technical_lead"))roleSelect.add(new Option(roleNames.technical_lead,"technical_lead"));
+}
+
 function previewManualReport(card,autoPrint=false){
  const overlay=document.createElement("div");overlay.className="print-overlay";const toolbar=document.createElement("div");toolbar.className="print-toolbar";const frame=document.createElement("iframe");frame.className="print-frame";const close=document.createElement("button"),print=document.createElement("button");close.textContent="بستن";print.textContent="چاپ / ذخیره PDF";close.onclick=()=>overlay.remove();print.onclick=()=>{try{frame.contentWindow.focus();frame.contentWindow.print();}catch{alert("چاپ در این دستگاه در دسترس نیست.");}};toolbar.append(print,close);overlay.append(toolbar,frame);document.body.append(overlay);const clone=card.cloneNode(true);clone.hidden=false;clone.removeAttribute("hidden");clone.querySelectorAll("button,a").forEach(e=>e.remove());if(autoPrint)frame.addEventListener('load',()=>setTimeout(()=>print.click(),300),{once:true});frame.srcdoc='<!doctype html><html dir="rtl" lang="fa"><meta charset="utf-8"><style>@page{size:A4 landscape;margin:12mm}body{font-family:Tahoma,Arial,sans-serif;font-size:12px}table{width:100%;border-collapse:collapse;margin:10px 0}th,td{border:1px solid #999;padding:6px;text-align:center}th{background:#e8eef5}tr{break-inside:avoid}h3,h4{color:#203044}</style><h2>گزارش عملیات خط‌کشی</h2>'+clone.outerHTML+'</html>';
 }

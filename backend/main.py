@@ -119,6 +119,7 @@ class CrewWorkReport(Base):
     crew_type: Mapped[str] = mapped_column(String(10))
     destination: Mapped[str] = mapped_column(String(120))
     actor_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    supervisor_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     report: Mapped[dict] = mapped_column(JSON)
     stock: Mapped[list] = mapped_column(JSON)
     status: Mapped[str] = mapped_column(String(20), default="awaiting_return")
@@ -182,6 +183,11 @@ with engine.begin() as connection:
         connection.execute(text("ALTER TABLE users ADD COLUMN registration_pending BOOLEAN NOT NULL DEFAULT false"))
     if "report_scope" not in user_columns:
         connection.execute(text("ALTER TABLE users ADD COLUMN report_scope VARCHAR(12)"))
+    work_columns = {column["name"] for column in inspect(connection).get_columns("crew_work_reports")}
+    if "supervisor_id" not in work_columns:
+        connection.execute(text("ALTER TABLE crew_work_reports ADD COLUMN supervisor_id INTEGER REFERENCES users(id)"))
+    connection.execute(text("CREATE INDEX IF NOT EXISTS ix_crew_work_reports_supervisor_id ON crew_work_reports (supervisor_id)"))
+    connection.execute(text("UPDATE users SET display_name = 'مدیر اجرا' WHERE username = 'admin' AND role = 'admin' AND display_name <> 'مدیر اجرا'"))
     material_columns = {column["name"] for column in inspect(connection).get_columns("warehouse_materials")}
     if "packages" not in material_columns:
         connection.execute(text("ALTER TABLE warehouse_materials ADD COLUMN packages JSON"))
@@ -358,7 +364,7 @@ class RegistrationOutput(BaseModel):
 def can_view_all_reports(user: User, *, legacy: bool = False) -> bool:
     return user.role == "admin" or (
         user.role != "warehouse" and
-        (user.report_scope == "all" or (user.report_scope is None and (user.role == "technical" or (legacy and user.role == "viewer"))))
+        (user.report_scope == "all" or (user.report_scope is None and (user.role in ("technical", "technical_lead") or (legacy and user.role == "viewer"))))
     )
 
 
@@ -367,7 +373,7 @@ class LoginInput(BaseModel):
     password: str = Field(min_length=1, max_length=200)
 
 class OperatorInput(BaseModel):
-    role: str = Field(default="operator", pattern="^(admin|manager|supervisor|operator|warehouse|viewer|technical)$")
+    role: str = Field(default="operator", pattern="^(admin|manager|supervisor|operator|warehouse|viewer|technical|technical_lead)$")
     username: str = Field(min_length=3, max_length=80, pattern=r"^[a-zA-Z0-9_.-]+$")
     display_name: str = Field(min_length=1, max_length=120)
     password: str = Field(min_length=10, max_length=200)
@@ -510,7 +516,7 @@ def bootstrap_admin(db: Session) -> None:
     password = os.getenv("ADMIN_PASSWORD", "admin" if DEMO_MODE else "")
     if not DEMO_MODE and password and len(password) < 10:
         raise RuntimeError("ADMIN_PASSWORD must contain at least 10 characters outside demo mode")
-    display_name = os.getenv("ADMIN_DISPLAY_NAME", "مدیر سامانه").strip()
+    display_name = os.getenv("ADMIN_DISPLAY_NAME", "مدیر اجرا").strip()
     if not username or not password:
         return
     existing = db.scalar(select(User).where(User.username == username))
@@ -566,6 +572,32 @@ def login(payload: LoginInput, db: Session = Depends(get_db)) -> dict:
 @app.get("/api/auth/me", response_model=UserOutput)
 def who_am_i(user: User = Depends(get_current_user)) -> User:
     return user
+
+class OwnPasswordUpdate(BaseModel):
+    current_password: str = Field(min_length=1, max_length=200)
+    new_password: str = Field(min_length=10, max_length=200)
+
+
+@app.post("/api/auth/password", status_code=204)
+def change_own_password(payload: OwnPasswordUpdate, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    if not verify_password(payload.current_password, user.password_hash):
+        raise HTTPException(422, "رمز فعلی یا کد ورود درست نیست")
+    if not payload.new_password.strip():
+        raise HTTPException(422, "رمز جدید نمی‌تواند فقط فاصله باشد")
+    changed = db.scalar(update(User).where(User.id == user.id, User.password_hash == user.password_hash)
+                        .values(password_hash=hash_password(payload.new_password)).returning(User.id))
+    if changed is None:
+        raise HTTPException(409, "رمز هم‌زمان تغییر کرده است. دوباره تلاش کنید.")
+    db.commit()
+
+
+@app.get("/api/auth/report-people")
+def report_people(_: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    rows = db.execute(select(User.id, User.display_name, User.role).where(
+        User.active.is_(True), User.role.in_(("supervisor", "manager", "technical", "technical_lead", "admin"))
+    ).order_by(User.display_name, User.id)).all()
+    return [{"id": row.id, "name": row.display_name, "role": row.role} for row in rows]
+
 
 @app.get("/api/admin/operators", response_model=list[UserOutput])
 def list_operators(_: User = Depends(require_admin), db: Session = Depends(get_db)) -> list[User]:
@@ -948,7 +980,7 @@ def list_receipt_disputes(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    if user.role not in ("admin", "technical"):
+    if user.role not in ("admin", "technical", "technical_lead"):
         raise HTTPException(403, "فهرست مغایرت‌ها در اختیار دفتر فنی است")
     query = select(WarehouseMovement).where(WarehouseMovement.kind == "returned")
     if review_state == "approved":
@@ -973,7 +1005,7 @@ class ReceiptDecision(BaseModel):
 def decide_receipt(receipt_id: int, decision: ReceiptDecision, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     technical = decision.action == "finalize"
     warehouse = decision.action == "warehouse_approve"
-    allowed = ("admin", "technical") if technical else ("admin", "warehouse") if warehouse else ("admin", "operator", "manager", "supervisor")
+    allowed = ("admin", "technical", "technical_lead") if technical else ("admin", "warehouse") if warehouse else ("admin", "operator", "manager", "supervisor")
     if user.role not in allowed:
         raise HTTPException(403, "دسترسی بررسی این رسید را ندارید")
     receipt = db.get(WarehouseMovement, receipt_id)
@@ -1029,6 +1061,40 @@ class WorkReturnsInput(BaseModel):
     returns: list[WorkItemQuantity] = Field(max_length=100)
 
 
+def report_signatories(db: Session, report: dict) -> dict:
+    if "signature_directory" not in db.info:
+        people = {}
+        rows = db.execute(select(User.role, User.display_name).where(
+            User.active.is_(True), User.role.in_(("technical", "technical_lead", "admin"))
+        ).order_by(User.username != "admin", User.id))
+        for role, name in rows:
+            people.setdefault(role, name)
+        db.info["signature_directory"] = people
+    people = db.info["signature_directory"]
+    return {
+        "supervisor": report.get("supervisor") or report.get("supervisor_name"),
+        "technical": people.get("technical"),
+        "technical_lead": people.get("technical_lead"),
+        "admin": people.get("admin"),
+    }
+
+
+def select_manual_supervisor(db: Session, report: dict, *, required: bool):
+    query = select(User).where(User.active.is_(True), User.role == "supervisor")
+    supervisor_id = report.get("supervisor_id")
+    if supervisor_id is not None:
+        if type(supervisor_id) is not int:
+            raise HTTPException(422, "ناظر را از فهرست کاربران فعال انتخاب کنید")
+        candidates = db.scalars(query.where(User.id == supervisor_id)).all()
+    else:
+        candidates = db.scalars(query.where(User.display_name == report.get("supervisor"))).all()
+    if len(candidates) == 1:
+        return candidates[0]
+    if required or supervisor_id is not None:
+        raise HTTPException(422, "ناظر را از فهرست کاربران فعال انتخاب کنید")
+    return None
+
+
 def work_response(db: Session, work: CrewWorkReport) -> dict:
     returns = db.scalars(select(WarehouseMovement).where(
         WarehouseMovement.work_report_id == work.request_id, WarehouseMovement.kind == "returned"
@@ -1048,7 +1114,8 @@ def work_response(db: Session, work: CrewWorkReport) -> dict:
         return_rows.append(record)
     return {
         "request_id": work.request_id, "crew_type": work.crew_type, "destination": work.destination,
-        "report": work.report, "stock": work.stock, "status": work.status,
+        "report": {**work.report, "signatories": {**report_signatories(db, work.report), **(work.report.get("signatories") or {})}},
+        "stock": work.stock, "status": work.status,
         "returns": return_rows,
     }
 
@@ -1169,7 +1236,7 @@ class TechnicalReportEdit(BaseModel):
 
 @app.put("/api/warehouse/work-reports/{request_id}")
 def edit_work_report(request_id: str, payload: TechnicalReportEdit, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    if user.role not in ("technical", "admin"):
+    if user.role not in ("technical", "technical_lead", "admin"):
         raise HTTPException(403, "ویرایش گزارش در اختیار دفتر فنی است")
     claimed = db.scalar(update(CrewWorkReport).where(
         CrewWorkReport.request_id == request_id,
@@ -1202,6 +1269,17 @@ def edit_work_report(request_id: str, payload: TechnicalReportEdit, user: User =
     report["work_flow"] = request_id
     report["technical_edited_at"] = datetime.utcnow().isoformat()
     report["technical_editor_id"] = user.id
+    report["signatories"] = dict(work.report.get("signatories") or {})
+    if user.role in ("technical", "technical_lead"):
+        report["signatories"][user.role] = user.display_name
+    if work.crew_type == "manual":
+        if report.get("supervisor") != work.report.get("supervisor"):
+            report.pop("supervisor_id", None)
+            supervisor = select_manual_supervisor(db, report, required=True)
+            work.supervisor_id = supervisor.id
+            report["supervisor_id"] = supervisor.id
+        elif work.supervisor_id is not None:
+            report["supervisor_id"] = work.supervisor_id
     if report.get("project_code") != work.report.get("project_code"):
         db.execute(update(WarehouseMovement).where(WarehouseMovement.work_report_id == request_id)
                    .values(project_code=report.get("project_code") or ""))
@@ -1219,11 +1297,22 @@ def create_work_report(payload: WorkReportInput, user: User = Depends(get_curren
         if existing.actor_id != user.id:
             raise HTTPException(409, "شناسه گزارش تکراری است")
         return work_response(db, existing)
-    validate_work_report(payload.crew_type, payload.report)
+    report = dict(payload.report)
+    report.pop("signatories", None)
+    if user.role == "supervisor":
+        if payload.crew_type != "axial" or report.get("supervisor_name") != user.display_name:
+            raise HTTPException(403, "ناظر فقط مجاز به ثبت گزارش محوری به نام خودش است")
+    if user.role == "manager":
+        if payload.crew_type != "manual" or payload.destination != user.display_name or report.get("crew") != user.display_name:
+            raise HTTPException(403, "سراکیپ فقط مجاز به ثبت گزارش دستی به نام خودش است")
+    supervisor = select_manual_supervisor(db, report, required=user.role == "manager") if payload.crew_type == "manual" else None
+    if supervisor:
+        report["supervisor"] = supervisor.display_name
+        report["supervisor_id"] = supervisor.id
+    validate_work_report(payload.crew_type, report)
     names = {(item.material, item.packaging_type, item.unit_weight_kg) for item in payload.consumption}
     if len(names) != len(payload.consumption):
         raise HTTPException(422, "مصرف هر بسته‌بندی را در یک ردیف ثبت کنید")
-    report = dict(payload.report)
     update_operation_totals(payload.crew_type, report)
     source = "crew" if payload.crew_type == "manual" else "device_name"
     report[source] = payload.destination
@@ -1231,7 +1320,7 @@ def create_work_report(payload: WorkReportInput, user: User = Depends(get_curren
     report["work_flow"] = payload.request_id
     report["project_code"] = region_project(db, str(report.get("region") or ""), str(report.get("project_code") or ""))
     work = CrewWorkReport(request_id=payload.request_id, crew_type=payload.crew_type,
-                         destination=payload.destination, actor_id=user.id, report=report, stock=[])
+                         destination=payload.destination, actor_id=user.id, supervisor_id=supervisor.id if supervisor else None, report=report, stock=[])
     db.add(work)
     try:
         db.flush()
@@ -1264,10 +1353,13 @@ def create_work_report(payload: WorkReportInput, user: User = Depends(get_curren
 @app.get("/api/warehouse/work-reports")
 def list_work_reports(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     query = select(CrewWorkReport)
-    if user.role == "technical":
+    if user.role in ("technical", "technical_lead"):
         query = query.where(CrewWorkReport.status.in_(("return_pending", "technical_pending", "approved")))
     if not can_view_all_reports(user):
-        query = query.where(CrewWorkReport.actor_id == user.id)
+        condition = CrewWorkReport.actor_id == user.id
+        if user.role == "supervisor":
+            condition = condition | (CrewWorkReport.supervisor_id == user.id)
+        query = query.where(condition)
     return [work_response(db, row) for row in db.scalars(query.order_by(CrewWorkReport.created_at.desc()).limit(200))]
 
 
@@ -1313,7 +1405,7 @@ def approve_work_report(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    if user.role not in ("admin", "technical"):
+    if user.role not in ("admin", "technical", "technical_lead"):
         raise HTTPException(403, "تأیید گزارش در اختیار دفتر فنی است")
     claimed = db.scalar(update(CrewWorkReport).where(CrewWorkReport.request_id == request_id,
         True if can_view_all_reports(user) else CrewWorkReport.actor_id == user.id,
@@ -1336,8 +1428,11 @@ def approve_work_report(
         row.quantity = quantity
         row.status = "approved"
         row.reviewer_id = user.id
+    signatories = dict(work.report.get("signatories") or {})
+    signatories[user.role] = user.display_name
+    work.report = {**work.report, "signatories": signatories}
     db.commit()
-    return work_response(db, db.get(CrewWorkReport, request_id))
+    return work_response(db, work)
 
 
 @app.get("/api/inventory/current")
@@ -1362,6 +1457,8 @@ def current_inventory(device_name: str = Query(default=""), user: User = Depends
 def create_report(payload: ReportInput, user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> Report:
     if user.role not in ("admin", "manager", "supervisor", "operator"):
         raise HTTPException(status_code=403, detail="دسترسی ثبت گزارش ندارید")
+    if user.role == "manager" or (user.role == "supervisor" and payload.supervisor_name.strip() != user.display_name):
+        raise HTTPException(403, "ثبت گزارش محوری باید به نام ناظر واردشده باشد")
     if payload.client_id:
         existing = db.scalar(select(Report).where(Report.client_id == payload.client_id))
         if existing is not None:
@@ -1430,7 +1527,7 @@ def apply_legacy_report(db, report, payload, default_supervisor, white_opening, 
 
 @app.put("/api/reports/{report_id}", response_model=ReportOutput)
 def edit_legacy_report(report_id: int, payload: ReportInput, user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> Report:
-    if user.role not in ("technical", "admin"):
+    if user.role not in ("technical", "technical_lead", "admin"):
         raise HTTPException(403, "ویرایش گزارش در اختیار دفتر فنی است")
     # Keep historical device balances consistent after a correction.
     if db.bind.dialect.name == "sqlite":
@@ -1489,7 +1586,7 @@ def get_report(report_id: int, user: User = Depends(get_current_user), db: Sessi
 class AccountUpdate(BaseModel):
     active: bool | None = None
     report_scope: Literal["own", "all"] | None = None
-    role: str | None = Field(default=None, pattern="^(admin|manager|supervisor|operator|warehouse|viewer|technical)$")
+    role: str | None = Field(default=None, pattern="^(admin|manager|supervisor|operator|warehouse|viewer|technical|technical_lead)$")
     password: str | None = Field(default=None, min_length=10, max_length=200)
 
 @app.post("/api/admin/users/{user_id}", response_model=UserOutput)

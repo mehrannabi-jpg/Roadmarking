@@ -180,7 +180,7 @@ function renderWarehouse(initial={}){
  const unitOf=name=>itemOf(name)?.unit||"";
 
  function fillDestinations(){
-  const names=type.value==="manual"?[...new Set([...manualCrews,...(payRead().extraCrews||[])])]:Array.from(document.getElementById("device-name").options,o=>o.value).filter(Boolean);
+  const names=type.value==="manual"?[...new Set([...manualCrews,...(payRead().extraCrews||[]),...peopleDirectory.filter(person=>person.role==="manager").map(person=>person.name)])]:Array.from(document.getElementById("device-name").options,o=>o.value).filter(Boolean);
   destination.replaceChildren(new Option("انتخاب اکیپ یا ماشین",""),...names.map(name=>new Option(name,name)));
  }
  function applyData(data){
@@ -834,7 +834,7 @@ async function decideOperationWork(work,action,returns=[]){
  localStorage.setItem(warehouseStorageKey,JSON.stringify(data));
 }
 function workReportCard(work){
- const card=reviewCard({kind:work.crew_type,report:work.report});
+ const card=reviewCard({kind:work.crew_type,report:work.report,deferSignatures:true});
  const entries=new Map(work.stock.map(row=>[packageKey(row),{
   item:row,opening:Number(row.opening),consumed:Number(row.consumed),declared:0,returned:0,balance:Number(row.balance)
  }]));
@@ -855,7 +855,7 @@ function workReportCard(work){
  const table=manualTable(headers,rows.map(row=>row.map((value,index)=>index>=7&&typeof value==="number"?weightNumber.format(value):value)));
  table.dataset.excelRows=JSON.stringify([headers,...rows]);
  card.append(mEl("h4",null,"اقلام گزارش و مانده پس از تأیید برگشتی"),table,
-  mEl("h4",null,"میانگین مصرف رنگ"),paintRatesTable(work.report.paint_rates||[]));
+  mEl("h4",null,"میانگین مصرف رنگ"),paintRatesTable(work.report.paint_rates||[]),reportSignatureTable(work.report));
  return card;
 }
 function renderWorkReports(scope,data,reload){
@@ -905,7 +905,7 @@ async function renderOperationReview(panel){
    card.append(mButton("ویرایش کامل گزارش",()=>editReviewFull({kind:work.crew_type,work,report:work.report},content)));
    card.append(mButton("اکسل گزارش کامل",async()=>{
     const tables=[...workReportCard(work).querySelectorAll("table")];
-    const names=work.crew_type==="manual"?["موجودی گزارش قدیمی","عملیات","گردش اقلام","میانگین مصرف"]:["عملیات","گردش اقلام","میانگین مصرف"];
+    const names=work.crew_type==="manual"?["موجودی گزارش قدیمی","عملیات","گردش اقلام","میانگین مصرف","امضاها"]:["عملیات","گردش اقلام","میانگین مصرف","امضاها"];
     const sheets=tables.map((table,index)=>({name:names[index],rows:table.dataset.excelRows?JSON.parse(table.dataset.excelRows):[...table.rows].map(row=>[...row.cells].map(cell=>cell.textContent))})).filter(sheet=>sheet.rows.length);
     try{await saveXlsxFile(sheets,"operation-"+(work.report.report_no||work.report.id)+".xlsx",panel);}catch(e){error.textContent=e.message;}
    }));
