@@ -8,6 +8,7 @@ on:
       - 'frontend/**'
       - 'Roadmarking-V20-roster.patch'
       - 'Roadmarking-V20-report-layout.patch'
+      - 'Roadmarking-V20-report-orientation.patch'
       - 'backend/**'
       - 'package.json'
       - 'capacitor.config.json'
@@ -31,6 +32,7 @@ jobs:
         run: |
           git apply --unidiff-zero --index Roadmarking-V20-roster.patch
           git apply --unidiff-zero --index Roadmarking-V20-report-layout.patch
+          git apply --unidiff-zero --index Roadmarking-V20-report-orientation.patch
       - uses: actions/setup-node@v4
         with:
           node-version: '22'

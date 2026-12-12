@@ -1,0 +1,86 @@
+diff --git a/frontend/styles.css b/frontend/styles.css
+index 7941370..a92dc3c 100644
+--- a/frontend/styles.css
++++ b/frontend/styles.css
+@@ -468,0 +469,10 @@ button:focus-visible, summary:focus-visible, select:focus-visible, input:focus-v
++
++.print-orientation {
++  display: inline-flex;
++  gap: .35rem;
++}
++.print-orientation button[aria-pressed="true"] {
++  background: #ffe4cc;
++  color: #612405;
++  box-shadow: inset 0 -2px 0 var(--brand-orange);
++}
+diff --git a/frontend/sw.js b/frontend/sw.js
+index 751ee30..0f07afe 100644
+--- a/frontend/sw.js
++++ b/frontend/sw.js
+@@ -1 +1 @@
+-const CACHE_NAME="roadmarking-offline-v20-report-tables-admin-password";const FILES=["./","./index.html","./styles.css","./config.js","./v8.js","./manual.js","./technical.js","./warehouse.js","./app.js","./manifest.webmanifest","./roadmarking-logo-192.png","./roadmarking-logo-512.png"];
++const CACHE_NAME="roadmarking-offline-v20-report-dual-orientation";const FILES=["./","./index.html","./styles.css","./config.js","./v8.js","./manual.js","./technical.js","./warehouse.js","./app.js","./manifest.webmanifest","./roadmarking-logo-192.png","./roadmarking-logo-512.png"];
+diff --git a/frontend/v8.js b/frontend/v8.js
+index 0ae6fab..6b5e1fd 100644
+--- a/frontend/v8.js
++++ b/frontend/v8.js
+@@ -339,2 +339 @@ function showWorkspaceTab(tab,warehouseFilter){
+-const portraitReportCss=`
+- @page{size:A4 portrait;margin:11mm}
++const reportPreviewCss=`
+@@ -354 +353,12 @@ const portraitReportCss=`
+- @media print{.screen-wide-table{display:none!important}.print-split{display:block}.print-split th{font-size:8pt}.print-section-title{margin:8px 0 0;break-after:avoid}}
++ .portrait{max-width:210mm;margin-inline:auto}
++ .portrait .screen-wide-table{display:none}
++ .portrait .print-split{display:block}
++ .print-section-title{margin:8px 0 0;break-after:avoid}
++ @media print {
++  .landscape .preview-table-scroll{overflow:visible}
++  .landscape .preview-table-scroll table{min-width:0;width:100%;table-layout:fixed}
++  .landscape .preview-table-scroll th,.landscape .preview-table-scroll td{font-size:7.5pt;padding:2px;min-width:0}
++  .landscape .operation-wide th:first-child{width:4%}
++  .landscape .operation-wide th:nth-child(2){width:14%}
++  .landscape .operation-wide td:nth-child(2){min-width:0}
++ }
+@@ -377 +387 @@ function portraitTableGroup(rows,title){
+-function showPortraitReport(content,autoPrint=false){
++function showReportPreview(content,autoPrint=false){
+@@ -379 +389,3 @@ function showPortraitReport(content,autoPrint=false){
+- const frame=mEl("iframe","print-frame");frame.title="پیش‌نمایش چاپ A4 عمودی";
++ const frame=mEl("iframe","print-frame");
++ const title=mEl("strong"),orientation=mEl("div","print-orientation");
++ orientation.setAttribute("role","group");orientation.setAttribute("aria-label","جهت گزارش");
+@@ -384 +396,6 @@ function showPortraitReport(content,autoPrint=false){
+- toolbar.append(mEl("strong",null,"پیش‌نمایش A4 عمودی"),print,mButton("بستن",()=>overlay.remove()));
++ const buttons=[["landscape","افقی"],["portrait","عمودی"]].map(([value,label])=>{
++  const button=mButton(label,()=>render(value));
++  return {value,label,button};
++ });
++ orientation.append(...buttons.map(item=>item.button));
++ toolbar.append(title,orientation,print,mButton("بستن",()=>overlay.remove()));
+@@ -395,0 +413 @@ function showPortraitReport(content,autoPrint=false){
++  if(headings[0]==="ردیف"&&headings[1]==="آدرس")scroll.classList.add("operation-wide");
+@@ -400,2 +418,16 @@ function showPortraitReport(content,autoPrint=false){
+- if(autoPrint)frame.addEventListener("load",()=>setTimeout(()=>{if(overlay.isConnected)print.click();},300),{once:true});
+- frame.srcdoc='<!doctype html><html dir="rtl" lang="fa"><head><meta charset="utf-8"><title>گزارش خط‌کشی</title><style>'+portraitReportCss+'</style></head><body>'+clone.outerHTML+'</body></html>';
++ let generation=0;
++ function render(mode,printOnLoad=false){
++  const turn=++generation;
++  for(const item of buttons){
++   item.button.setAttribute("aria-pressed",String(item.value===mode));
++   if(item.value===mode)title.textContent="پیش‌نمایش A4 "+item.label;
++  }
++  frame.title=title.textContent;
++  print.disabled=true;
++  frame.onload=()=>{
++   if(turn!==generation)return;
++   print.disabled=false;
++   if(printOnLoad)setTimeout(()=>{if(overlay.isConnected&&turn===generation)print.click();},300);
++  };
++  frame.srcdoc='<!doctype html><html dir="rtl" lang="fa"><head><meta charset="utf-8"><title>گزارش خط‌کشی</title><style>@page{size:A4 '+mode+';margin:11mm}'+reportPreviewCss+'</style></head><body class="'+mode+'">'+clone.outerHTML+'</body></html>';
++ }
+@@ -402,0 +435 @@ function showPortraitReport(content,autoPrint=false){
++ render("landscape",autoPrint);
+@@ -408 +441 @@ function previewManualReport(card,autoPrint=false){
+- showPortraitReport(report,autoPrint);
++ showReportPreview(report,autoPrint);
