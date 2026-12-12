@@ -46,11 +46,11 @@ function mountRegistration(){
  if(LOCAL_DEMO||!API_BASE)return;
  const template=document.createElement("template");
  template.innerHTML=`<details id="registration-panel" hidden>
-    <summary>ثبت‌نام ناظر یا سراکیپ</summary>
+    <summary>ثبت‌نام کاربر</summary>
     <form id="register-form" class="grid login-grid">
       <label>نام<input name="given_name" autocomplete="given-name" maxlength="40" required></label>
       <label>نام خانوادگی به فارسی<input name="surname" autocomplete="family-name" maxlength="80" required></label>
-      <label>نقش<select name="role"><option value="supervisor">ناظر</option><option value="manager">سراکیپ</option></select></label>
+      <label>نقش<select name="role"><option value="supervisor">ناظر</option><option value="manager">سراکیپ</option><option value="technical">دفتر فنی</option><option value="warehouse">انبار</option></select></label>
       <label>رمز عبور (اختیاری، حداقل ۱۰ نویسه)<input name="password" type="password" autocomplete="new-password" minlength="10" maxlength="200"></label>
       <p class="hint">نام خانوادگی، نام کاربری شماست. اگر رمز وارد نکنی، سامانه یک کد ورود اختصاصی می‌دهد. حساب پس از تأیید مدیر فعال می‌شود.</p>
       <button class="button primary" type="submit">ارسال درخواست ثبت‌نام</button>
@@ -463,7 +463,15 @@ form.addEventListener("submit",async event=>{
  finally{submit.disabled=false;}
 });
 document.getElementById("report-date").value=jalaliToday();
-mountWorkspaceChoice();mountAccountSettings();addRow();Promise.all([loadRegionProjects(),loadDualWageRates(),loadReportPeople().catch(()=>{})]).then(()=>{updateAuthView();loadReports();});updateOpeningBalances();updateTotals();
+async function refreshSessionAccount(){
+ if(LOCAL_DEMO||!currentUser()||!API_BASE||!navigator.onLine)return;
+ try{
+  const response=await fetch(API_BASE+"/api/auth/me",{headers:authHeaders()});
+  if(response.ok)sessionStorage.setItem(USER_KEY,JSON.stringify(await response.json()));
+  else if(response.status===401)logout();
+ }catch{ /* Existing offline session may still be used. */ }
+}
+mountWorkspaceChoice();mountAccountSettings();addRow();refreshSessionAccount().then(()=>Promise.all([loadRegionProjects(),loadDualWageRates(),loadReportPeople().catch(()=>{})])).then(()=>{updateAuthView();loadReports();});updateOpeningBalances();updateTotals();
 
 const passwordToggle=document.getElementById("toggle-password");if(passwordToggle){passwordToggle.onclick=()=>{const p=document.getElementById("login-password"),show=p.type==="password";p.type=show?"text":"password";passwordToggle.textContent=show?"پنهان":"نمایش";passwordToggle.setAttribute("aria-pressed",String(show));};}
 

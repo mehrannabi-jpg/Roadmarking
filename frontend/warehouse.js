@@ -138,9 +138,13 @@ function renderWarehouse(initial={}){
  const panel=document.getElementById("warehouse-panel"),user=currentUser();
  panel.replaceChildren();
  const warehouseOnly=user.role==="warehouse";
- const canDeliver=["admin","warehouse"].includes(user.role);
+ const canDeliver=accountCan(user,"issue_receipts"),canManageMaterials=accountCan(user,"manage_materials");
  const type=mEl("select"),modes=accountWorkspaces(user);
- const stockModes=modes.includes("warehouse")?["manual","axial"]:modes.filter(mode=>["manual","axial"].includes(mode));
+ const stockModes=modes.includes("warehouse")?["manual","axial"].filter(mode=>accountCan(user,"warehouse_"+mode)):modes.filter(mode=>["manual","axial"].includes(mode));
+ if(!stockModes.length&&!canManageMaterials){
+  panel.append(mEl("p","hint","هیچ انبار اکیپ یا ماشینی برای این حساب فعال نیست."));
+  return;
+ }
  for(const mode of stockModes)type.add(new Option(mode==="manual"?"اکیپ دستی":"ماشین محوری",mode));
  type.value=[initial.crew_type,crewMode()].find(mode=>stockModes.includes(mode))||stockModes[0];
  type.disabled=stockModes.length===1;
@@ -221,7 +225,7 @@ function renderWarehouse(initial={}){
   history.replaceChildren();
   if(!params.destination){
    message.textContent="برای دیدن موجودی، اکیپ یا ماشین را انتخاب کنید.";
-   if(canDeliver)try{
+   if(canManageMaterials)try{
     const materials=LOCAL_DEMO?readDemoWarehouse().materials:await warehouseRequest("materials");
     if(request!==loadNumber)return;
     loadedMaterials=materials;
@@ -257,7 +261,7 @@ function renderWarehouse(initial={}){
   }catch(error){message.textContent=error.message;}
  }
 
- if(canDeliver){
+ if(canManageMaterials){
   const catalog=mEl("form","warehouse-filters"),name=mEl("input"),unit=mEl("input"),category=mEl("select");
   name.required=unit.required=true;
   name.maxLength=120;
@@ -312,7 +316,7 @@ function renderWarehouse(initial={}){
   catalogPanel.append(mEl("summary",null,"تعریف قلم و بسته‌بندی"),catalog,mEl("h4",null,"بسته‌بندی‌های هر قلم"),definitions);
   delivery.append(catalogPanel);
  }
- if(canDeliver){
+ if(canDeliver&&stockModes.length){
   const form=mEl("form","warehouse-filters"),quantity=mInput(0,0.000001,0.000001);
   quantity.required=true;
   quantity.max="999999999.999999";
@@ -363,10 +367,10 @@ function renderWarehouse(initial={}){
  addView("موجودی",stockEntry);
  addView(warehouseOnly?"رسیدها و تأییدها":"دریافتی",receipts);
  if(!warehouseOnly)addView("گردش انبار",history);
- if(canDeliver)addView("ثبت تحویل",delivery);
+ if((canDeliver&&stockModes.length)||canManageMaterials)addView(canDeliver&&stockModes.length?"ثبت تحویل":"تعریف اقلام",delivery);
  panel.append(stockEntry,receipts);
  if(!warehouseOnly)panel.append(history);
- if(canDeliver)panel.append(delivery);
+ if((canDeliver&&stockModes.length)||canManageMaterials)panel.append(delivery);
  selectView(stockEntry);
  type.onchange=()=>{fillDestinations();selectView(stockEntry);load();};
  destination.onchange=()=>{selectView(stockEntry);load();};
@@ -656,7 +660,7 @@ function renderReceiptTable(rows,materials,reload,technical=false){
  root.append(mEl("h4",null,technical?"برگشتی انبار":"دریافتی و تأیید انبار"));
  const role=currentUser()?.role;
  const canConfirm=["admin","operator","manager","supervisor"].includes(role);
- const canWarehouse=["admin","warehouse"].includes(role);
+ const canWarehouse=accountCan(currentUser(),"resolve_disputes");
  const columns=["تاریخ","قلم","گروه","مقدار","واحد",...weightHeaders,"وضعیت","اقدام"];
  const table=manualTable(columns,[]);
  table.classList.add("warehouse-cards");
@@ -908,14 +912,14 @@ async function renderOperationReview(panel){
   for(const work of reports){
    const card=workReportCard(work);
    card.append(mEl("p",null,workStatus[work.status]),mButton("چاپ گزارش کامل",()=>previewManualReport(workReportCard(work),true)));
-   card.append(mButton("ویرایش کامل گزارش",()=>editReviewFull({kind:work.crew_type,work,report:work.report},content)));
+   if(accountCan(currentUser(),"edit_reports"))card.append(mButton("ویرایش کامل گزارش",()=>editReviewFull({kind:work.crew_type,work,report:work.report},content)));
    card.append(mButton("اکسل گزارش کامل",async()=>{
     const tables=[...workReportCard(work).querySelectorAll("table")];
     const names=work.crew_type==="manual"?["موجودی گزارش قدیمی","عملیات","گردش اقلام","میانگین مصرف","امضاها"]:["عملیات","گردش اقلام","میانگین مصرف","امضاها"];
     const sheets=tables.map((table,index)=>({name:names[index],rows:table.dataset.excelRows?JSON.parse(table.dataset.excelRows):[...table.rows].map(row=>[...row.cells].map(cell=>cell.textContent))})).filter(sheet=>sheet.rows.length);
     try{await saveXlsxFile(sheets,"operation-"+(work.report.report_no||work.report.id)+".xlsx",panel);}catch(e){error.textContent=e.message;}
    }));
-   if(["return_pending","technical_pending"].includes(work.status)){
+   if(accountCan(currentUser(),"approve_reports")&&["return_pending","technical_pending"].includes(work.status)){
     const edits=(work.returns||[]).filter(row=>row.status==="return_pending").map(row=>{
      const input=mInput(Number(row.quantity),0,0.000001);
      input.value=String(row.quantity);

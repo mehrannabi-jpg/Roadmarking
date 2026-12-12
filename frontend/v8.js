@@ -2,6 +2,14 @@ const roleNames={admin:"مدیر اجرا",manager:"سراکیپ / مسئول خ
 const workspaceNames={admin:"مدیر اجرا",technical:"دفتر فنی",axial:"اکیپ محوری",manual:"اکیپ دستی",warehouse:"انبار"};
 const roleWorkspaces={admin:["admin","technical","axial","manual","warehouse"],manager:["manual"],supervisor:["axial"],
  operator:["axial","manual"],viewer:["axial","manual"],technical:["technical"],technical_lead:["technical"],warehouse:["warehouse"]};
+const technicalPermissions={edit_reports:"ویرایش گزارش‌ها",approve_reports:"تأیید نهایی گزارش‌ها",review_returns:"بررسی و تأیید برگشتی مستقل",view_wages:"مشاهده دستمزد و کارانه"};
+const rolePermissions={technical:technicalPermissions,technical_lead:technicalPermissions,warehouse:{
+ warehouse_manual:"انبار اکیپ‌های دستی",warehouse_axial:"انبار ماشین‌های محوری",issue_receipts:"ثبت رسید تحویل",
+ manage_materials:"تعریف قلم و بسته‌بندی",resolve_disputes:"تأیید مغایرت دریافتی"
+}};
+function accountCan(user,permission){
+ return user?.role==="admin"||(Object.hasOwn(rolePermissions[user?.role]||{},permission)&&(user.permissions==null||user.permissions.includes(permission)));
+}
 function accountWorkspaces(user){
  const defaults=roleWorkspaces[user?.role]||[];
  return user?.role==="admin"||user?.workspace_access==null?defaults:defaults.filter(mode=>user.workspace_access.includes(mode));
@@ -24,7 +32,8 @@ async function loadUsers(){
  scope.add(new Option("همه گزارش‌ها","all"));
  scope.value=u.report_scope??"";
  const modes=mEl("fieldset");modes.append(mEl("legend",null,"محیط‌های مجاز"));
- let inputs=[];
+ const permissions=mEl("fieldset");permissions.append(mEl("legend",null,"اختیارات داخل محیط"));
+ let inputs=[],permissionInputs=[];
  function syncOptions(){
   modes.querySelectorAll("label").forEach(label=>label.remove());
   inputs=roleWorkspaces[select.value].map(mode=>{
@@ -34,11 +43,19 @@ async function loadUsers(){
    modes.append(mLabel(workspaceNames[mode],input));
    return input;
   });
+  permissions.querySelectorAll("label").forEach(label=>label.remove());
+  permissionInputs=Object.entries(rolePermissions[select.value]||{}).map(([key,title])=>{
+   const input=mEl("input");input.type="checkbox";input.value=key;
+   input.checked=select.value===u.role?accountCan(u,key):true;
+   permissions.append(mLabel(title,input));
+   return input;
+  });
+  permissions.hidden=!permissionInputs.length;
   const own=["manager","supervisor"].includes(select.value);
   scope.disabled=own||["admin","warehouse"].includes(select.value);
-  if(own)scope.value="own";
+  scope.value=own?"own":select.value===u.role?u.report_scope??"":"";
  }
- select.onchange=syncOptions;syncOptions();row.append(modes,mLabel("گزارش‌های قابل مشاهده",scope));
+ select.onchange=syncOptions;syncOptions();row.append(modes,permissions,mLabel("گزارش‌های قابل مشاهده",scope));
  const change=async payload=>{
   try{
    const response=await fetch(API_BASE+"/api/admin/users/"+u.id,{method:"POST",headers:authHeaders({"Content-Type":"application/json"}),body:JSON.stringify(payload)});
@@ -46,7 +63,7 @@ async function loadUsers(){
    await loadUsers();showSaveFeedback("تنظیمات حساب ذخیره شد.");return true;
   }catch(error){showSaveFeedback(error.message,true);return false;}
  };
- const settings=()=>({role:select.value,report_scope:scope.value||null,workspace_access:inputs.filter(input=>input.checked).map(input=>input.value)});
+ const settings=()=>({role:select.value,report_scope:scope.value||null,workspace_access:inputs.filter(input=>input.checked).map(input=>input.value),permissions:permissionInputs.filter(input=>input.checked).map(input=>input.value)});
  const save=mButton("ذخیره دسترسی‌ها",async()=>{save.disabled=true;if(!await change(settings()))save.disabled=false;});
  const toggle=mButton(u.registration_pending?"تأیید ثبت‌نام":u.active?"غیرفعال":"فعال",async()=>{
   toggle.disabled=true;

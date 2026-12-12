@@ -8,7 +8,7 @@ function isDualManual(operation,detail){
 const dualWageKey="roadmarking.technical.dual-wage-rates";
 function dualWageRates(){try{return JSON.parse(localStorage.getItem(dualWageKey)||"[]");}catch{return [];}}
 async function loadDualWageRates(){
- if(LOCAL_DEMO||!["admin","technical","technical_lead"].includes(currentUser()?.role)||!API_BASE||!navigator.onLine)return;
+ if(LOCAL_DEMO||!["admin","technical","technical_lead"].includes(currentUser()?.role)||!accountCan(currentUser(),"view_wages")||!API_BASE||!navigator.onLine)return;
  try{localStorage.setItem(dualWageKey,JSON.stringify(await warehouseRequest("operation-wage-rates")));}catch{ /* Keep the last synchronized rates for offline calculations. */ }
 }
 function operationWageRule(workspace,operation,subpattern="",rates=dualWageRates()){
@@ -100,7 +100,9 @@ function reviewCard(entry){
 }
 function renderTechnical(){
  const root=document.getElementById("technical-panels"),u=currentUser();if(!u||!["admin","technical","technical_lead"].includes(u.role))return;
- const tabs=[["pending","تایید نشده"],["approved","تایید شده"],["receipts","برگشتی‌های مستقل و بایگانی"],["workflow","گزارش عملیات و انبار"],["manualpay","دستمزد دستی"],["supervisors","دستمزد ناظرین"],["operators","کارانه اپراتورها و کمک‌اپراتورها"],["maintenance","دستمزد خط‌نگهداری"],["settings","مبانی محاسبه"],["projects","کد پروژه مناطق"]];
+ const tabs=[["pending","تایید نشده"],["approved","تایید شده"],["receipts","برگشتی‌های مستقل و بایگانی"],["workflow","گزارش عملیات و انبار"],["manualpay","دستمزد دستی"],["supervisors","دستمزد ناظرین"],["operators","کارانه اپراتورها و کمک‌اپراتورها"],["maintenance","دستمزد خط‌نگهداری"],["settings","مبانی محاسبه"],["projects","کد پروژه مناطق"]].filter(([key])=>key==="receipts"?accountCan(u,"review_returns"):
+  ["manualpay","supervisors","operators","maintenance"].includes(key)?accountCan(u,"view_wages"):key!=="settings"||u.role==="admin");
+ if(!tabs.some(([key])=>key===technicalTab))technicalTab="pending";
  if(["operators","settings"].includes(technicalTab))renderPayLegacy();else root.replaceChildren();
  const nav=mEl("nav","technical-tabs");for(const [key,label] of tabs){const b=mButton(label,()=>{technicalTab=key;renderTechnical();});b.classList.toggle("active",technicalTab===key);nav.append(b);}root.prepend(nav);
  const entries=reviewEntries(),approved=entries.filter(x=>x.status==="approved");if(technicalTab==="operators")return;
@@ -113,9 +115,9 @@ function renderTechnical(){
  const filtered=()=>sortEntries(entries.filter(x=>x.status===technicalTab&&matchesProject(x.report,project.value)&&reportSearch([x.report.crew,x.report.operator,x.report.region,x.report.date||isoToJalali(x.report.report_date),x.report.report_no],search.value)),sort.value);
  panel.insertBefore(mButton("خروجی اکسل دفتر فنی",()=>exportTechnicalReports(filtered(),panel)),list);
  function draw(){list.replaceChildren();for(const e of filtered()){const r=e.report;const actions=[["نمایش",()=>previewManualReport(reviewCard(e))],["چاپ / PDF",()=>previewManualReport(reviewCard(e),true)]];
- actions.push(["ویرایش گزارش",()=>editReviewFull(e,list)]);
+ if(accountCan(u,"edit_reports"))actions.push(["ویرایش گزارش",()=>editReviewFull(e,list)]);
  if(e.workflow&&e.status==="pending")actions.push(["بررسی و تأیید نهایی",()=>{technicalTab="workflow";renderTechnical();}]);
- if(!e.workflow){
+ if(!e.workflow&&accountCan(u,"approve_reports")){
  actions.push([e.status==="approved"?"بازگشت به بررسی":"تأیید",()=>{
   try{
    if(e.status!=="approved")validateOperationReport(e.kind,structuredClone(e.report),{legacy:true});

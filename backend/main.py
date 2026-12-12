@@ -45,6 +45,7 @@ class User(Base):
     active: Mapped[bool] = mapped_column(default=True)
     registration_pending: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
     workspace_access: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    permissions: Mapped[list | None] = mapped_column(JSON, nullable=True)
     report_scope: Mapped[str | None] = mapped_column(String(12), nullable=True)
 
 class Report(Base):
@@ -200,6 +201,8 @@ with engine.begin() as connection:
         connection.execute(text("ALTER TABLE users ADD COLUMN registration_pending BOOLEAN NOT NULL DEFAULT false"))
     if "workspace_access" not in user_columns:
         connection.execute(text("ALTER TABLE users ADD COLUMN workspace_access JSON"))
+    if "permissions" not in user_columns:
+        connection.execute(text("ALTER TABLE users ADD COLUMN permissions JSON"))
     if "report_scope" not in user_columns:
         connection.execute(text("ALTER TABLE users ADD COLUMN report_scope VARCHAR(12)"))
     work_columns = {column["name"] for column in inspect(connection).get_columns("crew_work_reports")}
@@ -372,7 +375,7 @@ class PublicRegistration(BaseModel):
     given_name: str = Field(min_length=1, max_length=40)
     surname: str = Field(min_length=1, max_length=80)
     password: str | None = Field(default=None, max_length=200)
-    role: Literal["supervisor", "manager"]
+    role: Literal["supervisor", "manager", "technical", "warehouse"]
 
 
 class RegistrationOutput(BaseModel):
@@ -393,6 +396,23 @@ ROLE_WORKSPACES = {
 }
 
 
+TECHNICAL_PERMISSIONS = ("edit_reports", "approve_reports", "review_returns", "view_wages")
+ROLE_PERMISSIONS = {
+    "technical": TECHNICAL_PERMISSIONS,
+    "technical_lead": TECHNICAL_PERMISSIONS,
+    "warehouse": ("warehouse_manual", "warehouse_axial", "issue_receipts", "manage_materials", "resolve_disputes"),
+}
+
+
+def require_permission(user: User, permission: str, workspace: str) -> None:
+    require_workspace(user, workspace)
+    if user.role != "admin" and (
+        permission not in ROLE_PERMISSIONS.get(user.role, ())
+        or (user.permissions is not None and permission not in user.permissions)
+    ):
+        raise HTTPException(403, "مدیر اجرا این دسترسی را برای حساب شما فعال نکرده است")
+
+
 def allowed_workspaces(user: User) -> list[str]:
     defaults = ROLE_WORKSPACES.get(user.role, ())
     if user.role == "admin" or user.workspace_access is None:
@@ -407,6 +427,8 @@ def require_workspace(user: User, *workspaces: str) -> None:
 
 def require_warehouse_access(user: User, crew_type: str, destination: str) -> None:
     require_workspace(user, crew_type, "warehouse", "technical")
+    if user.role == "warehouse":
+        require_permission(user, "warehouse_" + crew_type, "warehouse")
     if user.role == "manager" and (crew_type != "manual" or destination != user.display_name):
         raise HTTPException(403, "سراکیپ فقط به انبار اکیپ خودش دسترسی دارد")
     if user.role == "supervisor" and crew_type != "axial":
@@ -441,6 +463,7 @@ class UserOutput(BaseModel):
     registration_pending: bool
     report_scope: Literal["own", "all"] | None = None
     workspace_access: list[Workspace] | None = None
+    permissions: list[str] | None = None
 
 class ItemOutput(BaseModel):
     material: str
@@ -599,7 +622,7 @@ def register(payload: PublicRegistration, response: Response, db: Session = Depe
     code = secrets.token_urlsafe(18) if password is None else None
     db.add(User(username=surname, display_name=f"{given_name} {surname}", role=payload.role,
                 password_hash=hash_password(password or code), active=False, registration_pending=True,
-                report_scope="own"))
+                report_scope="own" if payload.role in ("manager", "supervisor") else None))
     try:
         db.commit()
     except IntegrityError:
@@ -800,6 +823,7 @@ class OperationWageRateInput(DualWageRateInput):
 def list_dual_wage_rates(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     if user.role not in ("admin", "technical", "technical_lead"):
         raise HTTPException(403, "دسترسی به مبانی دستمزد مجاز نیست")
+    require_permission(user, "view_wages", "technical")
     rows = db.scalars(select(DualWageRate).order_by(DualWageRate.workspace, DualWageRate.operation))
     return [dict(workspace=row.workspace, operation=row.operation, rate=float(row.rate)) for row in rows]
 
@@ -848,9 +872,7 @@ def warehouse_materials(_: User = Depends(get_current_user), db: Session = Depen
 
 @app.post("/api/warehouse/materials", response_model=MaterialInput, status_code=201)
 def add_warehouse_material(payload: MaterialInput, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    require_workspace(user, "warehouse")
-    if user.role not in ("admin", "warehouse"):
-        raise HTTPException(403, "تعریف قلم در اختیار انباردار و مدیر است")
+    require_permission(user, "manage_materials", "warehouse")
     item = WarehouseMaterial(**payload.model_dump(exclude={"packages"}), packages=package_definitions(payload.packages or []))
     db.add(item)
     try:
@@ -868,9 +890,7 @@ class MaterialMeasuresUpdate(MaterialMeasures):
 
 @app.post("/api/warehouse/materials/measures", response_model=MaterialInput)
 def update_material_measures(payload: MaterialMeasuresUpdate, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    require_workspace(user, "warehouse")
-    if user.role not in ("admin", "warehouse"):
-        raise HTTPException(403, "ویرایش قلم در اختیار انباردار و مدیر است")
+    require_permission(user, "manage_materials", "warehouse")
     item = db.get(WarehouseMaterial, payload.name)
     if item is None:
         raise HTTPException(404, "قلم پیدا نشد")
@@ -882,9 +902,7 @@ def update_material_measures(payload: MaterialMeasuresUpdate, user: User = Depen
 
 @app.post("/api/warehouse/materials/packages", response_model=MaterialInput)
 def set_material_packages(payload: MaterialPackagesUpdate, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    require_workspace(user, "warehouse")
-    if user.role not in ("admin", "warehouse"):
-        raise HTTPException(403, "تعریف بسته‌بندی در اختیار انباردار و مدیر است")
+    require_permission(user, "manage_materials", "warehouse")
     item = db.get(WarehouseMaterial, payload.name)
     if item is None:
         raise HTTPException(404, "قلم پیدا نشد")
@@ -966,6 +984,8 @@ def add_warehouse_movement(payload: MovementInput, user: User = Depends(get_curr
     if user.role not in roles:
         raise HTTPException(403, "دسترسی ثبت این نوع گردش را ندارید")
     require_warehouse_access(user, payload.crew_type, payload.destination)
+    if payload.kind == "received":
+        require_permission(user, "issue_receipts", "warehouse")
     data = payload.model_dump()
     existing = db.scalar(select(WarehouseMovement).where(WarehouseMovement.request_id == payload.request_id))
     if existing is not None:
@@ -1094,9 +1114,7 @@ def list_receipt_disputes(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    require_workspace(user, "technical")
-    if user.role not in ("admin", "technical", "technical_lead"):
-        raise HTTPException(403, "فهرست مغایرت‌ها در اختیار دفتر فنی است")
+    require_permission(user, "review_returns", "technical")
     query = select(WarehouseMovement).where(WarehouseMovement.kind == "returned")
     if review_state == "approved":
         query = query.where(WarehouseMovement.status == "approved")
@@ -1123,10 +1141,16 @@ def decide_receipt(receipt_id: int, decision: ReceiptDecision, user: User = Depe
     allowed = ("admin", "technical", "technical_lead") if technical else ("admin", "warehouse") if warehouse else ("admin", "operator", "manager", "supervisor")
     if user.role not in allowed:
         raise HTTPException(403, "دسترسی بررسی این رسید را ندارید")
+    if technical:
+        require_permission(user, "review_returns", "technical")
+    elif warehouse:
+        require_permission(user, "resolve_disputes", "warehouse")
     receipt = db.get(WarehouseMovement, receipt_id)
     if receipt is None or receipt.kind != ("returned" if technical else "received") or (technical and receipt.work_report_id):
         raise HTTPException(404, "رسید پیدا نشد")
     require_warehouse_access(user, receipt.crew_type, receipt.destination)
+    if warehouse and user.role == "warehouse" and receipt.actor_id != user.id:
+        raise HTTPException(404, "رسید پیدا نشد")
     expected = "return_pending" if technical else "disputed" if warehouse else "pending"
     if receipt.status != expected:
         raise HTTPException(409, "این رسید قبلاً بررسی شده است")
@@ -1361,9 +1385,7 @@ class TechnicalReportEdit(BaseModel):
 
 @app.put("/api/warehouse/work-reports/{request_id}")
 def edit_work_report(request_id: str, payload: TechnicalReportEdit, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    require_workspace(user, "technical")
-    if user.role not in ("technical", "technical_lead", "admin"):
-        raise HTTPException(403, "ویرایش گزارش در اختیار دفتر فنی است")
+    require_permission(user, "edit_reports", "technical")
     claimed = db.scalar(update(CrewWorkReport).where(
         CrewWorkReport.request_id == request_id,
         True if can_view_all_reports(user) else CrewWorkReport.actor_id == user.id,
@@ -1537,9 +1559,7 @@ def approve_work_report(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    require_workspace(user, "technical")
-    if user.role not in ("admin", "technical", "technical_lead"):
-        raise HTTPException(403, "تأیید گزارش در اختیار دفتر فنی است")
+    require_permission(user, "approve_reports", "technical")
     claimed = db.scalar(update(CrewWorkReport).where(CrewWorkReport.request_id == request_id,
         True if can_view_all_reports(user) else CrewWorkReport.actor_id == user.id,
         CrewWorkReport.status.in_(("return_pending", "technical_pending"))).values(status="approved").returning(CrewWorkReport.request_id))
@@ -1662,9 +1682,7 @@ def apply_legacy_report(db, report, payload, default_supervisor, white_opening, 
 
 @app.put("/api/reports/{report_id}", response_model=ReportOutput)
 def edit_legacy_report(report_id: int, payload: ReportInput, user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> Report:
-    require_workspace(user, "technical")
-    if user.role not in ("technical", "technical_lead", "admin"):
-        raise HTTPException(403, "ویرایش گزارش در اختیار دفتر فنی است")
+    require_permission(user, "edit_reports", "technical")
     # Keep historical device balances consistent after a correction.
     if db.bind.dialect.name == "sqlite":
         db.execute(update(Report).where(Report.id == report_id).values(report_date=Report.report_date))
@@ -1724,6 +1742,7 @@ def get_report(report_id: int, user: User = Depends(get_current_user), db: Sessi
 class AccountUpdate(BaseModel):
     active: bool | None = None
     workspace_access: list[Workspace] | None = Field(default=None, max_length=5)
+    permissions: list[str] | None = Field(default=None, max_length=9)
     report_scope: Literal["own", "all"] | None = None
     role: str | None = Field(default=None, pattern="^(admin|manager|supervisor|operator|warehouse|viewer|technical|technical_lead)$")
     password: str | None = Field(default=None, min_length=10, max_length=200)
@@ -1742,6 +1761,12 @@ def update_account(user_id: int, payload: AccountUpdate, admin: User = Depends(r
         account.workspace_access = list(dict.fromkeys(payload.workspace_access)) if payload.workspace_access is not None else None
     elif payload.role is not None and payload.role != account.role:
         account.workspace_access = None
+    if "permissions" in payload.model_fields_set and next_role != "admin":
+        if payload.permissions is not None and not set(payload.permissions).issubset(ROLE_PERMISSIONS.get(next_role, ())):
+            raise HTTPException(422, "اختیارات انتخاب‌شده با نقش کاربر سازگار نیست")
+        account.permissions = list(dict.fromkeys(payload.permissions)) if payload.permissions is not None else None
+    elif next_role != account.role:
+        account.permissions = None
     if payload.active and account.registration_pending and account.workspace_access == []:
         raise HTTPException(422, "محیط کاری کاربر را مشخص کنید")
     if payload.active is not None:
