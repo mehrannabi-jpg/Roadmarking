@@ -9,6 +9,7 @@ on:
       - 'Roadmarking-V20-roster.patch'
       - 'Roadmarking-V20-report-layout.patch'
       - 'Roadmarking-V20-report-orientation.patch'
+      - 'Roadmarking-V20-android-print.patch'
       - 'backend/**'
       - 'package.json'
       - 'capacitor.config.json'
@@ -33,6 +34,7 @@ jobs:
           git apply --unidiff-zero --index Roadmarking-V20-roster.patch
           git apply --unidiff-zero --index Roadmarking-V20-report-layout.patch
           git apply --unidiff-zero --index Roadmarking-V20-report-orientation.patch
+          git apply --unidiff-zero --index Roadmarking-V20-android-print.patch
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -49,6 +51,7 @@ jobs:
         run: |
           npx cap add android
           npx cap sync android
+          if [ -d android-native ]; then cp android-native/*.java android/app/src/main/java/ir/roadmarking/app/; fi
       - name: Generate Android launcher icons from approved geometric logo
         run: |
           python -m pip install Pillow

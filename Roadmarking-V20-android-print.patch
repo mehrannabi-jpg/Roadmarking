@@ -1,0 +1,219 @@
+diff --git a/android-native/MainActivity.java b/android-native/MainActivity.java
+new file mode 100644
+index 0000000..dfb7094
+--- /dev/null
++++ b/android-native/MainActivity.java
+@@ -0,0 +1,12 @@
++package ir.roadmarking.app;
++
++import android.os.Bundle;
++import com.getcapacitor.BridgeActivity;
++
++public class MainActivity extends BridgeActivity {
++    @Override
++    public void onCreate(Bundle savedInstanceState) {
++        registerPlugin(ReportPrintPlugin.class);
++        super.onCreate(savedInstanceState);
++    }
++}
+diff --git a/android-native/ReportPrintPlugin.java b/android-native/ReportPrintPlugin.java
+new file mode 100644
+index 0000000..aaf39ba
+--- /dev/null
++++ b/android-native/ReportPrintPlugin.java
+@@ -0,0 +1,97 @@
++package ir.roadmarking.app;
++
++import android.app.Activity;
++import android.content.Context;
++import android.os.Bundle;
++import android.os.CancellationSignal;
++import android.os.ParcelFileDescriptor;
++import android.print.PageRange;
++import android.print.PrintAttributes;
++import android.print.PrintDocumentAdapter;
++import android.print.PrintManager;
++import android.webkit.WebView;
++import android.webkit.WebViewClient;
++import com.getcapacitor.Plugin;
++import com.getcapacitor.PluginCall;
++import com.getcapacitor.PluginMethod;
++import com.getcapacitor.annotation.CapacitorPlugin;
++
++@CapacitorPlugin(name = "ReportPrint")
++public class ReportPrintPlugin extends Plugin {
++    @PluginMethod
++    public void printReport(PluginCall call) {
++        String html = call.getString("html");
++        String orientation = call.getString("orientation");
++        if (html == null || html.isEmpty()
++                || (!"portrait".equals(orientation) && !"landscape".equals(orientation))) {
++            call.reject("محتوای گزارش یا جهت چاپ معتبر نیست.");
++            return;
++        }
++
++        Activity activity = getActivity();
++        activity.runOnUiThread(() -> preparePrint(activity, call, html, orientation));
++    }
++
++    private void preparePrint(Activity activity, PluginCall call, String html, String orientation) {
++        PrintManager manager = (PrintManager) activity.getSystemService(Context.PRINT_SERVICE);
++        if (manager == null || activity.isFinishing()) {
++            call.reject("سرویس چاپ اندروید در دسترس نیست.");
++            return;
++        }
++
++        WebView document = new WebView(activity);
++        document.getSettings().setJavaScriptEnabled(false);
++        document.getSettings().setBlockNetworkLoads(true);
++        document.getSettings().setAllowFileAccess(false);
++        document.getSettings().setAllowContentAccess(false);
++        document.setWebViewClient(new WebViewClient() {
++            private boolean submitted;
++
++            @Override
++            public void onPageFinished(WebView view, String url) {
++                if (submitted) return;
++                submitted = true;
++                try {
++                    String title = "گزارش عملیات خط‌کشی";
++                    PrintAttributes.MediaSize a4 = PrintAttributes.MediaSize.ISO_A4;
++                    PrintAttributes attributes = new PrintAttributes.Builder()
++                            .setMediaSize("landscape".equals(orientation) ? a4.asLandscape() : a4.asPortrait())
++                            .build();
++                    PrintDocumentAdapter adapter = document.createPrintDocumentAdapter(title);
++                    manager.print(title, new PrintDocumentAdapter() {
++                        @Override
++                        public void onStart() {
++                            adapter.onStart();
++                        }
++
++                        @Override
++                        public void onLayout(PrintAttributes oldAttributes, PrintAttributes newAttributes,
++                                             CancellationSignal cancellation, LayoutResultCallback callback, Bundle extras) {
++                            adapter.onLayout(oldAttributes, newAttributes, cancellation, callback, extras);
++                        }
++
++                        @Override
++                        public void onWrite(PageRange[] pages, ParcelFileDescriptor destination,
++                                            CancellationSignal cancellation, WriteResultCallback callback) {
++                            adapter.onWrite(pages, destination, cancellation, callback);
++                        }
++
++                        @Override
++                        public void onFinish() {
++                            try {
++                                adapter.onFinish();
++                            } finally {
++                                document.destroy();
++                            }
++                        }
++                    }, attributes);
++                    call.resolve();
++                } catch (RuntimeException error) {
++                    document.destroy();
++                    call.reject("باز کردن پنجره چاپ اندروید انجام نشد.", error);
++                }
++            }
++        });
++        document.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null);
++    }
++}
+diff --git a/frontend/app.js b/frontend/app.js
+index 7c80ed8..2938119 100644
+--- a/frontend/app.js
++++ b/frontend/app.js
+@@ -370 +370 @@ function escapeHtml(value){return String(value??"").replace(/[&<>"']/g,ch=>({"&"
+-function printReport(report,autoPrint){
++function printReport(report){
+@@ -372 +372 @@ function printReport(report,autoPrint){
+- return openTechnicalReport({kind:"axial",report,work},autoPrint);
++ return openTechnicalReport({kind:"axial",report,work});
+@@ -383 +383 @@ function renderReports(reports,remoteReports=[]){
+- for(const r of filteredAxialReports(reports,remoteReports)){const no=r.report_no||r.id;const date=isoToJalali(r.report_date);target.append(reportSummary([date,r.operator||r.device_name,fa(no),r.region+" | "+projectCode(r)],[["نمایش",()=>printReport(r,false)],["چاپ / PDF",()=>printReport(r,true)],["اکسل",()=>exportFullTechnicalReport({kind:"axial",report:r,work:centralWorkReports.find(item=>item.request_id===r.work_flow)},target)]]));}
++ for(const r of filteredAxialReports(reports,remoteReports)){const no=r.report_no||r.id;const date=isoToJalali(r.report_date);target.append(reportSummary([date,r.operator||r.device_name,fa(no),r.region+" | "+projectCode(r)],[["نمایش / چاپ",()=>printReport(r)],["اکسل",()=>exportFullTechnicalReport({kind:"axial",report:r,work:centralWorkReports.find(item=>item.request_id===r.work_flow)},target)]]));}
+diff --git a/frontend/manual.js b/frontend/manual.js
+index a73ba29..34937da 100644
+--- a/frontend/manual.js
++++ b/frontend/manual.js
+@@ -173 +173 @@ function initManual(){
+-   const actions=[["نمایش",()=>openTechnicalReport(entry)],["چاپ / PDF",()=>openTechnicalReport(entry,true)],
++   const actions=[["نمایش / چاپ",()=>openTechnicalReport(entry)],
+diff --git a/frontend/sw.js b/frontend/sw.js
+index 0f07afe..f748318 100644
+--- a/frontend/sw.js
++++ b/frontend/sw.js
+@@ -1 +1 @@
+-const CACHE_NAME="roadmarking-offline-v20-report-dual-orientation";const FILES=["./","./index.html","./styles.css","./config.js","./v8.js","./manual.js","./technical.js","./warehouse.js","./app.js","./manifest.webmanifest","./roadmarking-logo-192.png","./roadmarking-logo-512.png"];
++const CACHE_NAME="roadmarking-offline-v20-android-report-print";const FILES=["./","./index.html","./styles.css","./config.js","./v8.js","./manual.js","./technical.js","./warehouse.js","./app.js","./manifest.webmanifest","./roadmarking-logo-192.png","./roadmarking-logo-512.png"];
+diff --git a/frontend/technical.js b/frontend/technical.js
+index 83fd992..4800abe 100644
+--- a/frontend/technical.js
++++ b/frontend/technical.js
+@@ -177,2 +177,2 @@ async function technicalReportContent(entry){
+-async function openTechnicalReport(entry,print=false){
+- try{previewManualReport(await technicalReportContent(entry),print);}
++async function openTechnicalReport(entry){
++ try{previewManualReport(await technicalReportContent(entry));}
+@@ -225 +225 @@ function renderTechnical(){
+- for(const e of reports){const r=e.report;const actions=[["نمایش کامل",()=>openTechnicalReport(e)],["چاپ / PDF",()=>openTechnicalReport(e,true)],["اکسل همین گزارش",()=>exportFullTechnicalReport(e,panel)]];
++ for(const e of reports){const r=e.report;const actions=[["نمایش / چاپ",()=>openTechnicalReport(e)],["اکسل همین گزارش",()=>exportFullTechnicalReport(e,panel)]];
+diff --git a/frontend/v8.js b/frontend/v8.js
+index 6b5e1fd..dfd2850 100644
+--- a/frontend/v8.js
++++ b/frontend/v8.js
+@@ -387 +387 @@ function portraitTableGroup(rows,title){
+-function showReportPreview(content,autoPrint=false){
++function showReportPreview(content){
+@@ -392,3 +392,16 @@ function showReportPreview(content,autoPrint=false){
+- const print=mButton("چاپ / ذخیره PDF",()=>{
+-  try{frame.contentWindow.focus();frame.contentWindow.print();}
+-  catch{alert("چاپ در این دستگاه در دسترس نیست.");}
++ let direction="landscape",printing=false;
++ const print=mButton("چاپ افقی / ذخیره PDF",async()=>{
++  if(printing||print.disabled)return;
++  printing=true;print.disabled=true;
++  const mode=direction;
++  try{
++   if(window.Capacitor?.isNativePlatform?.()&&window.Capacitor.getPlatform?.()==="android"){
++    const printer=window.Capacitor.Plugins?.ReportPrint;
++    if(!printer?.printReport)throw Error("برای چاپ با انتخاب جهت، نسخهٔ جدید APK را نصب کنید.");
++    await printer.printReport({html:frame.srcdoc,orientation:mode});
++   }else{
++    frame.contentWindow.focus();
++    frame.contentWindow.print();
++   }
++  }catch(error){showSaveFeedback(error.message||"چاپ در این دستگاه در دسترس نیست.",true);}
++  finally{printing=false;print.disabled=false;}
+@@ -397 +410 @@ function showReportPreview(content,autoPrint=false){
+-  const button=mButton(label,()=>render(value));
++  const button=mButton(label,()=>{if(!printing)render(value);});
+@@ -419 +432,2 @@ function showReportPreview(content,autoPrint=false){
+- function render(mode,printOnLoad=false){
++ function render(mode){
++  direction=mode;
+@@ -423 +437,4 @@ function showReportPreview(content,autoPrint=false){
+-   if(item.value===mode)title.textContent="پیش‌نمایش A4 "+item.label;
++   if(item.value===mode){
++    title.textContent="پیش‌نمایش A4 "+item.label;
++    print.textContent="چاپ "+item.label+" / ذخیره PDF";
++   }
+@@ -430 +446,0 @@ function showReportPreview(content,autoPrint=false){
+-   if(printOnLoad)setTimeout(()=>{if(overlay.isConnected&&turn===generation)print.click();},300);
+@@ -435 +451 @@ function showReportPreview(content,autoPrint=false){
+- render("landscape",autoPrint);
++ render("landscape");
+@@ -437 +453 @@ function showReportPreview(content,autoPrint=false){
+-function previewManualReport(card,autoPrint=false){
++function previewManualReport(card){
+@@ -441 +457 @@ function previewManualReport(card,autoPrint=false){
+- showReportPreview(report,autoPrint);
++ showReportPreview(report);
+diff --git a/frontend/warehouse.js b/frontend/warehouse.js
+index 6c47e0e..54792fe 100644
+--- a/frontend/warehouse.js
++++ b/frontend/warehouse.js
+@@ -1082,2 +1082 @@ async function renderOperationReview(panel){
+-   actions.append(mButton("نمایش کامل",()=>openTechnicalReport(entry)),
+-    mButton("چاپ گزارش کامل",()=>openTechnicalReport(entry,true)),
++   actions.append(mButton("نمایش / چاپ گزارش کامل",()=>openTechnicalReport(entry)),
