@@ -1,0 +1,286 @@
+diff --git a/frontend/app.js b/frontend/app.js
+index 2938119..58eb9c8 100644
+--- a/frontend/app.js
++++ b/frontend/app.js
+@@ -30 +30 @@ function jalaliToISO(value) {
+-    if (get("year")===wanted[0] && get("month")===wanted[1] && get("day")===wanted[2]) return d.toISOString().slice(0,10);
++    if (get("year")===wanted[0] && get("month")===wanted[1] && get("day")===wanted[2]) return [d.getFullYear(),String(d.getMonth()+1).padStart(2,"0"),String(d.getDate()).padStart(2,"0")].join("-");
+diff --git a/frontend/manual.js b/frontend/manual.js
+index 34937da..049832d 100644
+--- a/frontend/manual.js
++++ b/frontend/manual.js
+@@ -31,0 +32,50 @@ function manualSubpatterns(pattern){
++function manualPatternGuide(name){
++ const canvas=mEl("canvas","manual-pattern-guide");
++ canvas.width=300;canvas.height=132;
++ const label="نمای شماتیک "+name;
++ canvas.setAttribute("role","img");
++ canvas.setAttribute("aria-label",label);canvas.title=label;
++ canvas.style.cssText="display:block;width:150px;max-width:100%;height:auto;margin:6px 0 10px;border-radius:8px";
++ const ctx=canvas.getContext("2d");
++ ctx.scale(2,2);
++ ctx.fillStyle="#142548";ctx.fillRect(0,0,150,66);
++ ctx.strokeStyle="#f8fafc";ctx.fillStyle="#ffab51";ctx.lineWidth=4;
++ ctx.lineJoin="round";ctx.lineCap="round";
++ function line(points,fill=false){
++  ctx.beginPath();ctx.moveTo(...points[0]);points.slice(1).forEach(point=>ctx.lineTo(...point));
++  if(fill){ctx.closePath();ctx.fill();}else ctx.stroke();
++ }
++ const rect=(x,y,w,h)=>ctx.fillRect(x,y,w,h);
++ const text=value=>{ctx.font="bold 19px sans-serif";ctx.textAlign="center";ctx.fillText(value,75,40);};
++ const chevron=y=>line([[38,y+12],[75,y],[112,y+12]]);
++ const arrow=()=>line([[69,55],[69,32],[56,32],[75,12],[94,32],[81,32],[81,55]],true);
++ const hatch=()=>{for(let x=28;x<=108;x+=16)line([[x,48],[x+14,18]]);};
++ switch(name){
++  case "فلش هشتی":case "سرعت‌کاه":chevron(17);chevron(35);break;
++  case "قاب":ctx.strokeRect(26,15,98,36);break;
++  case "محوری":for(let x=17;x<130;x+=40)rect(x,30,26,6);break;
++  case "مثلث توپر":line([[36,50],[75,12],[114,50]],true);break;
++  case "کاهنده":for(const [i,x] of [24,42,66,95,128].entries())rect(x,19+i*2,5,28-i*4);break;
++  case "کلمه":case "کلمه ضد سرخوردگی":text("آهسته");break;
++  case "فلش":case "فلش جهت نما":arrow();break;
++  case "بلوک عابر پیاده":for(let x=26;x<=114;x+=22)rect(x,15,12,36);break;
++  case "کانال":line([[15,52],[53,25],[133,25]]);line([[42,52],[65,40],[133,40]]);break;
++  case "بستر سرد":case "بستر دوجزیی":rect(23,16,104,34);break;
++  case "دوجزیی ضد سرخوردگی":
++   rect(22,16,106,34);ctx.fillStyle="#142548";
++   for(let x=29;x<125;x+=8)for(let y=22;y<48;y+=7){ctx.beginPath();ctx.arc(x,y,1.3,0,2*Math.PI);ctx.fill();}
++   break;
++  case "ایستگاه اتوبوس و تاکسی":ctx.strokeRect(15,9,120,48);text("ایستگاه");break;
++  case "هاشور سرد و دوجزیی":case "هاشور سرد":case "هاشور دوجزیی":
++   hatch();if(name!=="هاشور سرد")rect(23,46,105,6);break;
++  case "هاشور مثلث":case "سرجزیره":
++   line([[23,54],[127,54],[127,12],[23,54]]);
++   for(const [x,y] of [[53,44],[71,36],[89,29],[107,22]])line([[x,51],[x+12,y]]);
++   break;
++  case "خط پارک":
++   line([[20,52],[130,52]]);for(const x of [25,58,91,124])line([[x,20],[x,52]]);break;
++  default:return mEl("small","hint","طرح تصویری برای این الگوی سفارشی تعریف نشده است.");
++ }
++ return canvas;
++}
++
+@@ -112 +162 @@ function initManual(){
+- const unitAreaLabel=mLabel("مساحت هر عدد (مترمربع)",unitArea);row.dataset.name=name;row.append(mEl("strong","component-title",name));
++ const unitAreaLabel=mLabel("مساحت هر عدد (مترمربع)",unitArea);row.dataset.name=name;row.append(mEl("strong","component-title",name),manualPatternGuide(name));
+@@ -127 +177 @@ function initManual(){
+- const box=mEl("div","manual-line manual-detail"),grid=mEl("div","manual-grid"),length=mInput(0),widths=mEl("div"),strips=mEl("div"),colors=mEl("div"),out=mEl("output");box.append(mEl("strong","component-title","بستر سرد و نوار دوجزیی ۵۰ سانتی"),grid,widths,strips,colors,out);grid.append(mLabel("طول کلی بستر (متر)",length));container.append(box);
++ const box=mEl("div","manual-line manual-detail"),grid=mEl("div","manual-grid"),length=mInput(0),widths=mEl("div"),strips=mEl("div"),colors=mEl("div"),out=mEl("output");box.append(mEl("strong","component-title","بستر سرد و نوار دوجزیی ۵۰ سانتی"),manualPatternGuide("هاشور سرد و دوجزیی"),grid,widths,strips,colors,out);grid.append(mLabel("طول کلی بستر (متر)",length));container.append(box);
+@@ -143,2 +193,2 @@ function initManual(){
+- function operation(saved){const block=mEl("div","manual-block manual-operation"),g=mEl("div","manual-grid"),address=mEl("input"),pattern=mSelect(manualPatternOptions(),"انتخاب الگو"),parts=mEl("div");address.required=true;g.append(mLabel("آدرس",address),mLabel("الگوی خط‌کشی",pattern));block.append(g,parts,mButton("حذف عملیات",()=>{block.remove();total();}));operationRows.append(block);
+- function build(old){parts.replaceChildren();if(pattern.value==="هاشور سرد و دوجزیی"){hatch(parts,old?.hatch);return;}for(const name of new Set([...manualSubpatterns(pattern.value),...(old?.details||[]).map(d=>d.component)]))detail(parts,pattern.value,name,old?.details.find(d=>d.component===name));total();}
++ function operation(saved){const block=mEl("div","manual-block manual-operation"),g=mEl("div","manual-grid"),address=mEl("input"),pattern=mSelect(manualPatternOptions(),"انتخاب الگو"),parts=mEl("div"),guide=mEl("div");address.required=true;g.append(mLabel("آدرس",address),mLabel("الگوی خط‌کشی",pattern));block.append(g,guide,parts,mButton("حذف عملیات",()=>{block.remove();total();}));operationRows.append(block);
++ function build(old){parts.replaceChildren();guide.replaceChildren();if(["سرعت‌کاه","ایستگاه اتوبوس و تاکسی","سرجزیره"].includes(pattern.value))guide.append(manualPatternGuide(pattern.value));if(pattern.value==="هاشور سرد و دوجزیی"){hatch(parts,old?.hatch);return;}for(const name of new Set([...manualSubpatterns(pattern.value),...(old?.details||[]).map(d=>d.component)]))detail(parts,pattern.value,name,old?.details.find(d=>d.component===name));total();}
+diff --git a/frontend/sw.js b/frontend/sw.js
+index f748318..16bd6ed 100644
+--- a/frontend/sw.js
++++ b/frontend/sw.js
+@@ -1 +1 @@
+-const CACHE_NAME="roadmarking-offline-v20-android-report-print";const FILES=["./","./index.html","./styles.css","./config.js","./v8.js","./manual.js","./technical.js","./warehouse.js","./app.js","./manifest.webmanifest","./roadmarking-logo-192.png","./roadmarking-logo-512.png"];
++const CACHE_NAME="roadmarking-offline-v20-accounting-wages";const FILES=["./","./index.html","./styles.css","./config.js","./v8.js","./manual.js","./technical.js","./warehouse.js","./app.js","./manifest.webmanifest","./roadmarking-logo-192.png","./roadmarking-logo-512.png"];
+diff --git a/frontend/technical.js b/frontend/technical.js
+index 4800abe..1335668 100644
+--- a/frontend/technical.js
++++ b/frontend/technical.js
+@@ -62 +62 @@ function axialPayLines(report,settings){
+-function payCalculate(report,settings,selected="همه"){
++function payCalculate(report,settings,selected="همه",selectedRole=""){
+@@ -66 +66 @@ function payCalculate(report,settings,selected="همه"){
+- const people=[];for(const [role,name] of [["اپراتور",report.operator],["کمک اپراتور",report.assistant_operator]]){if(!name||(selected!=="همه"&&selected!==name))continue;const p=settings.people?.[role+"|"+name];if(!p||![p.percent,p.skill,p.county].every(Number.isFinite))return {error:"تعرفه یا ضریب شخص تعیین نشده: "+name};const county=report.region==="شهرستان"?p.county:0;people.push({role,name,percent:p.percent,skill:p.skill,county,amount:bonusPay(base,p.percent,p.skill,county)});}
++ const people=[];for(const [role,name] of [["اپراتور",report.operator],["کمک اپراتور",report.assistant_operator]]){if(!name||(selectedRole&&role!==selectedRole)||(selected!=="همه"&&selected!==name))continue;const p=settings.people?.[role+"|"+name];if(!p||![p.percent,p.skill,p.county].every(Number.isFinite))return {error:"تعرفه یا ضریب شخص تعیین نشده: "+name};const county=report.region==="شهرستان"?p.county:0;people.push({role,name,percent:p.percent,skill:p.skill,county,amount:bonusPay(base,p.percent,p.skill,county)});}
+@@ -201,2 +201,2 @@ function renderTechnical(){
+- const tabs=[["pending","تایید نشده"],["approved","تایید شده"],["receipts","برگشتی‌های مستقل و بایگانی"],["workflow","گزارش عملیات و انبار"],["manualpay","دستمزد دستی"],["supervisors","کارانه ناظرین"],["operators","کارانه اپراتورها و کمک‌اپراتورها"],["maintenance","دستمزد خط‌نگهداری"],["settings","مبانی محاسبه"],["projects","کد پروژه مناطق"]].filter(([key])=>key==="receipts"?accountCan(u,"review_returns"):
+-  ["manualpay","supervisors","operators","maintenance"].includes(key)?accountCan(u,"view_wages"):key!=="settings"||u.role==="admin");
++ const tabs=[["pending","تایید نشده"],["approved","تایید شده"],["receipts","برگشتی‌های مستقل و بایگانی"],["workflow","گزارش عملیات و انبار"],["manualpay","دستمزد دستی"],["supervisors","کارانه ناظرین"],["operators","کارانه اپراتورها و کمک‌اپراتورها"],["maintenance","دستمزد خط‌نگهداری"],["accounting","خروجی دستمزد برای حسابداری"],["settings","مبانی محاسبه"],["projects","کد پروژه مناطق"]].filter(([key])=>key==="receipts"?accountCan(u,"review_returns"):
++  ["manualpay","supervisors","operators","maintenance","accounting"].includes(key)?accountCan(u,"view_wages"):key!=="settings"||u.role==="admin");
+@@ -238,0 +239 @@ function renderTechnical(){
++ if(technicalTab==="accounting"){renderAccountingWages(panel,approved,u);return;}
+@@ -594,0 +596,141 @@ function renderWageReport(panel,entries,tab){
++const accountingRoles={
++ manual:"اکیپ دستی",operator:"اپراتور",assistant:"کمک اپراتور",
++ supervisor:"ناظر",maintenance:"خط‌نگهدار"
++};
++function accountingRecipient(entry,role){
++ const r=entry.report;
++ if(role==="supervisor")return entry.kind==="manual"?r.supervisor:r.supervisor_name;
++ if(role==="manual")return entry.kind==="manual"?r.crew:"";
++ if(entry.kind!=="axial")return "";
++ return r[{operator:"operator",assistant:"assistant_operator",maintenance:"line_maintenance_team"}[role]];
++}
++function accountingWages(entries,settings,role,name,low,high){
++ const detail=[],daily=new Map(),projects=new Map(),errors=[];
++ let total=0;
++ for(const entry of sortEntries(entries,"تاریخ قدیم به جدید")){
++  if(entry.status!=="approved"||accountingRecipient(entry,role)!==name)continue;
++  const r=entry.report,number=r.report_no||r.id||"—";
++  try{
++   const iso=r.report_date||jalaliToISO(r.date);
++   if(iso<low||iso>high)continue;
++   const code=projectCode(r);
++   if(!code||code==="—")throw Error("کد پروژه ثبت نشده است.");
++   let parts;
++   if(role==="manual"){
++    const mode=settings.manualModes[entry.key]==="روزمزد"?"روزمزد":"متره";
++    parts=manualWage(r,settings,mode);
++   }else if(role==="maintenance"){
++    parts=maintenanceWage(r,settings);
++   }else if(role==="supervisor"){
++    const result=supervisorWage(entry,settings);
++    parts=result.parts.map(part=>[part.method,part.quantity,part.rate,part.wage]);
++   }else{
++    const result=payCalculate(r,settings,name,accountingRoles[role]);
++    if(result.error)throw Error(result.error);
++    const person=result.people[0];
++    const county=r.region==="شهرستان"?person.county:0;
++    parts=result.lines.map(part=>[part.method,part.quantity,part.rate,bonusPay(part.amount,person.percent,person.skill,county)]);
++   }
++   if(!parts.length)throw Error("ریز دستمزد برای این گزارش موجود نیست.");
++   const amounts=parts.map(part=>part[3]);
++   if(!amounts.every(amount=>Number.isFinite(amount)&&amount>=0))throw Error("مبلغ دستمزد نامعتبر است.");
++   const date=isoToJalali(iso),amount=amounts.reduce((sum,value)=>sum+value,0);
++   for(const part of parts)detail.push([date,code,number,...part]);
++   if(!daily.has(iso))daily.set(iso,new Map());
++   const day=daily.get(iso);
++   day.set(code,(day.get(code)||0)+amount);
++   projects.set(code,(projects.get(code)||0)+amount);
++   total+=amount;
++  }catch(error){errors.push("گزارش "+fa(number)+" | "+error.message);}
++ }
++ return {
++  detail,errors,total,
++  daily:[...daily].flatMap(([iso,day])=>[...day].map(([code,amount])=>[isoToJalali(iso),code,amount])),
++  projects:[...projects].sort(([a],[b])=>String(a).localeCompare(String(b),"fa",{numeric:true}))
++ };
++}
++function renderAccountingWages(panel,entries,user){
++ const form=mEl("form"),grid=mEl("div","manual-grid"),results=mEl("div"),status=mEl("p","manual-alert");
++ status.setAttribute("role","status");
++ const role=mEl("select"),person=mSelect([],"انتخاب نام"),from=mEl("input"),to=mEl("input");
++ for(const [key,label] of Object.entries(accountingRoles))role.add(new Option(label,key));
++ for(const input of [from,to]){input.required=true;input.placeholder="۱۴۰۵/۰۹/۰۱";}
++ function recipients(){
++  const names=[...new Set(entries.map(entry=>accountingRecipient(entry,role.value)).filter(Boolean))].sort((a,b)=>a.localeCompare(b,"fa"));
++  person.replaceChildren(new Option("انتخاب نام",""),...names.map(name=>new Option(name,name)));
++ }
++ grid.append(mLabel("نوع دریافت‌کننده",role),mLabel("نام",person),
++  mLabel("از تاریخ شمسی",attachManualCalendar(from)),mLabel("تا تاریخ شمسی",attachManualCalendar(to)));
++ const generate=mEl("button","button primary","محاسبه صورت دستمزد");generate.type="submit";
++ form.append(grid,generate,status);
++ panel.append(mEl("h2",null,"خروجی دستمزد برای حسابداری"),form,results);
++ function reset(){results.replaceChildren();status.textContent="";}
++ form.addEventListener("input",reset);
++ form.addEventListener("change",reset);
++ role.addEventListener("change",recipients);
++ recipients();
++ form.onsubmit=event=>{
++  event.preventDefault();reset();
++  try{
++   const low=jalaliToISO(from.value),high=jalaliToISO(to.value);
++   if(low>high)throw Error("تاریخ پایان باید برابر یا بعد از تاریخ شروع باشد.");
++   const name=person.value,kind=accountingRoles[role.value];
++   if(!name)throw Error("نام دریافت‌کننده را انتخاب کنید.");
++   const data=accountingWages(entries,wageSettings(),role.value,name,low,high);
++   const period=isoToJalali(low)+" تا "+isoToJalali(high);
++   const subject=name+" ("+kind+")";
++   const report=mEl("article","wage-detail");
++   report.append(mEl("h3",null,"صورت دستمزد "+subject),mEl("p",null,"بازه کارکرد "+period+" | مبالغ به ریال"));
++   const sections=[
++    {name:"جمع پروژه‌ها",headers:["کد پروژه","مبلغ (ریال)"],rows:[...data.projects,["جمع کل",data.total]]},
++    {name:"جمع روزانه پروژه‌ها",headers:["تاریخ","کد پروژه","مبلغ (ریال)"],rows:data.daily},
++    {name:"ریز دستمزد",headers:["تاریخ","کد پروژه","شماره گزارش","شرح","کارکرد","نرخ پایه","مبلغ (ریال)"],rows:data.detail}
++   ];
++   for(const section of sections)report.append(mEl("h4",null,section.name),namedReportTable(section.name,section.headers,section.rows));
++   results.append(report);
++   if(data.errors.length){
++    const warnings=mEl("ul","manual-alert");
++    for(const error of data.errors)warnings.append(mEl("li",null,error));
++    results.append(mEl("p",null,"برای تأیید صورت دستمزد، موارد زیر را اصلاح کنید."),warnings);
++    return;
++   }
++   if(!data.detail.length){status.textContent="برای این نام و بازه، کارکرد تأییدشده‌ای پیدا نشد.";return;}
++   const tools=mEl("div","wage-summary-actions");
++   let letterRows=[];
++   const workbook=()=>[
++    {name:"مشخصات",rows:[["نام",name],["نوع",kind],["از تاریخ",isoToJalali(low)],["تا تاریخ",isoToJalali(high)]]},
++    ...sections.map(section=>({name:section.name,rows:[section.headers,...section.rows]})),
++    ...(letterRows.length?[{name:"نامه حسابداری",rows:letterRows}]:[])
++   ];
++   tools.append(mButton("نمایش و چاپ صورت دستمزد",()=>showReportPreview(report)),
++    mButton("اکسل دستمزد",()=>saveXlsxFile(workbook(),"accounting-wages.xlsx",panel).catch(error=>showSaveFeedback(error.message,true))));
++   results.append(tools);
++   if(!accountCan(user,"approve_reports")||data.total<1)return;
++   const advance=mInput(Math.floor(data.total),1,"1"),approval=mEl("div","manual-block");
++   advance.required=true;advance.max=String(Math.floor(data.total));
++   approval.append(mLabel("مبلغ علی‌الحساب (ریال)",advance),mButton("تأیید و صدور نامه",()=>{
++    if(!accountCan(currentUser(),"approve_reports"))return;
++    if(!advance.checkValidity()){advance.reportValidity();return;}
++    const amount=Number(advance.value);
++    if(!Number.isSafeInteger(amount)||amount<1||amount>data.total){showSaveFeedback("مبلغ علی‌الحساب باید بین یک ریال و جمع کل دستمزد باشد.",true);return;}
++    if(!confirm("صدور نامه علی‌الحساب به مبلغ "+fa(amount)+" ریال برای "+subject+" تأیید شود؟"))return;
++    const signer=currentUser().display_name||currentUser().username||"دفتر فنی";
++    const approvedOn=jalaliToday();
++    const title="پرداخت علی‌الحساب کارکرد "+subject;
++    const body="لطفاً مبلغ "+fa(amount)+" ریال بابت علی‌الحساب کارکرد "+subject+" در بازه "+period+" پرداخت فرمایید و مبلغ مذکور را در حساب بستانکاری "+name+" ثبت کنید. صورت ریز کارکرد و جمع مبالغ هر پروژه به پیوست است.";
++    letterRows=[["تاریخ",approvedOn],["مخاطب","مدیریت محترم حسابداری"],["موضوع",title],["متن",body],["مبلغ (ریال)",amount],["تأییدکننده",signer]];
++    const letter=mEl("article","wage-detail");
++    letter.append(mEl("p",null,"تاریخ "+approvedOn),mEl("h3",null,"مدیریت محترم حسابداری"),
++     mEl("p",null,"موضوع "+title),mEl("p",null,"با سلام و احترام"),mEl("p",null,body),
++     mEl("p",null,"تأیید دفتر فنی | "+signer));
++    approval.replaceChildren(letter,mButton("چاپ نامه و پیوست / PDF",()=>{
++     const packet=mEl("article");
++     packet.append(letter.cloneNode(true),report.cloneNode(true));
++     showReportPreview(packet);
++    }));
++   }));
++   results.append(approval);
++  }catch(error){status.textContent=error.message;}
++ };
++}
++
+@@ -639 +781 @@ function printWageRows(rows,title,name){const card=mEl("article");card.append(mE
+-function attachManualCalendar(input){input.type="text";input.inputMode="numeric";input.autocomplete="off";const button=mButton("تقویم",()=>{box.hidden=!box.hidden;if(!box.hidden){let p=String(input.value||jalaliToday()).replace(/[۰-۹]/g,d=>"۰۱۲۳۴۵۶۷۸۹".indexOf(d)).split("/").map(Number);if(p.length!==3||!p[0]||p[1]<1||p[1]>12)p=jalaliToday().split("/").map(Number);year=p[0];month=p[1];draw();}}),box=mEl("div","manual-calendar");box.hidden=true;let year,month;function draw(){box.replaceChildren();const head=mEl("div","calendar-head"),shift=n=>{month+=n;if(month<1){month=12;year--;}if(month>12){month=1;year++;}draw();};head.append(mButton("‹",()=>shift(-1)),mEl("strong",null,fa(year)+" / "+fa(month)),mButton("›",()=>shift(1)));const grid=mEl("div","calendar-grid");for(let day=1;day<=31;day++){const value=year+"/"+String(month).padStart(2,"0")+"/"+String(day).padStart(2,"0");try{jalaliToISO(value);}catch{break;}grid.append(mButton(fa(day),()=>{input.value=value;box.hidden=true;}));}box.append(head,grid);}const wrap=mEl("div","manual-date-wrap");wrap.append(input,button,box);return wrap;}
++function attachManualCalendar(input){input.type="text";input.inputMode="numeric";input.autocomplete="off";const button=mButton("تقویم",()=>{box.hidden=!box.hidden;if(!box.hidden){let p=String(input.value||jalaliToday()).replace(/[۰-۹]/g,d=>"۰۱۲۳۴۵۶۷۸۹".indexOf(d)).split("/").map(Number);if(p.length!==3||!p[0]||p[1]<1||p[1]>12)p=jalaliToday().split("/").map(Number);year=p[0];month=p[1];draw();}}),box=mEl("div","manual-calendar");box.hidden=true;let year,month;function draw(){box.replaceChildren();const head=mEl("div","calendar-head"),shift=n=>{month+=n;if(month<1){month=12;year--;}if(month>12){month=1;year++;}draw();};head.append(mButton("‹",()=>shift(-1)),mEl("strong",null,fa(year)+" / "+fa(month)),mButton("›",()=>shift(1)));const grid=mEl("div","calendar-grid");for(let day=1;day<=31;day++){const value=year+"/"+String(month).padStart(2,"0")+"/"+String(day).padStart(2,"0");try{jalaliToISO(value);}catch{break;}grid.append(mButton(fa(day),()=>{input.value=value;box.hidden=true;input.dispatchEvent(new Event("input",{bubbles:true}));}));}box.append(head,grid);}const wrap=mEl("div","manual-date-wrap");wrap.append(input,button,box);return wrap;}
+diff --git a/frontend/v8.js b/frontend/v8.js
+index dfd2850..074650c 100644
+--- a/frontend/v8.js
++++ b/frontend/v8.js
+@@ -352 +351,0 @@ const reportPreviewCss=`
+- .print-split{display:none}
+@@ -354,3 +352,0 @@ const reportPreviewCss=`
+- .portrait .screen-wide-table{display:none}
+- .portrait .print-split{display:block}
+- .print-section-title{margin:8px 0 0;break-after:avoid}
+@@ -358,6 +354,6 @@ const reportPreviewCss=`
+-  .landscape .preview-table-scroll{overflow:visible}
+-  .landscape .preview-table-scroll table{min-width:0;width:100%;table-layout:fixed}
+-  .landscape .preview-table-scroll th,.landscape .preview-table-scroll td{font-size:7.5pt;padding:2px;min-width:0}
+-  .landscape .operation-wide th:first-child{width:4%}
+-  .landscape .operation-wide th:nth-child(2){width:14%}
+-  .landscape .operation-wide td:nth-child(2){min-width:0}
++  .preview-table-scroll{overflow:visible}
++  .preview-table-scroll table{min-width:0;width:100%;table-layout:fixed}
++  .preview-table-scroll th,.preview-table-scroll td{font-size:7.5pt;padding:2px;min-width:0;word-break:normal;overflow-wrap:anywhere}
++  .portrait .preview-table-scroll th,.portrait .preview-table-scroll td{font-size:6.5pt}
++  .operation-wide th:first-child{width:4%}
++  .operation-wide th:nth-child(2){width:14%}
+@@ -374,13 +369,0 @@ function reportTableRows(table){
+-function portraitTableGroup(rows,title){
+- const [headings,...items]=rows;
+- const identity=headings[0]==="ردیف"&&headings[1]==="آدرس"?[0,1]:[0];
+- const columns=headings.map((_,index)=>index).slice(identity.length);
+- const group=mEl("section","print-split");
+- for(let start=0;start<columns.length;start+=5){
+-  const indices=[...identity,...columns.slice(start,start+5)];
+-  const label=(title||"جدول جزئیات")+" · بخش "+fa(Math.floor(start/5)+1);
+-  group.append(mEl("h4","print-section-title",label),
+-   manualTable(indices.map(index=>headings[index]),items.map(row=>indices.map(index=>row[index]))));
+- }
+- return group;
+-}
+@@ -421 +404 @@ function showReportPreview(content){
+-  const scroll=mEl("div","preview-table-scroll screen-wide-table");
++  const scroll=mEl("div","preview-table-scroll");
+@@ -427,2 +410 @@ function showReportPreview(content){
+-  const pages=portraitTableGroup(rows,table.dataset.sheetName);
+-  table.replaceWith(scroll,pages);
++  table.replaceWith(scroll);
