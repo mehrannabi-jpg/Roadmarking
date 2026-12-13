@@ -1,0 +1,69 @@
+diff --git a/frontend/manual.js b/frontend/manual.js
+index 049832d..0f741a2 100644
+--- a/frontend/manual.js
++++ b/frontend/manual.js
+@@ -35 +35 @@ function manualPatternGuide(name){
+- const label="نمای شماتیک "+name;
++ const label="نمای شماتیک "+name+(name==="خط پارک"?" در دو حالت L و T":"");
+@@ -76 +76,5 @@ function manualPatternGuide(name){
+-   line([[20,52],[130,52]]);for(const x of [25,58,91,124])line([[x,20],[x,52]]);break;
++   line([[23,14],[23,38],[53,38]]);
++   line([[88,14],[126,14]]);line([[107,14],[107,38]]);
++   ctx.font="bold 13px sans-serif";ctx.textAlign="center";
++   ctx.fillText("L",36,56);ctx.fillText("T",107,56);
++   break;
+diff --git a/frontend/sw.js b/frontend/sw.js
+index 16bd6ed..48a28bf 100644
+--- a/frontend/sw.js
++++ b/frontend/sw.js
+@@ -1 +1 @@
+-const CACHE_NAME="roadmarking-offline-v20-accounting-wages";const FILES=["./","./index.html","./styles.css","./config.js","./v8.js","./manual.js","./technical.js","./warehouse.js","./app.js","./manifest.webmanifest","./roadmarking-logo-192.png","./roadmarking-logo-512.png"];
++const CACHE_NAME="roadmarking-offline-v20-accounting-summary";const FILES=["./","./index.html","./styles.css","./config.js","./v8.js","./manual.js","./technical.js","./warehouse.js","./app.js","./manifest.webmanifest","./roadmarking-logo-192.png","./roadmarking-logo-512.png"];
+diff --git a/frontend/technical.js b/frontend/technical.js
+index 1335668..17515f8 100644
+--- a/frontend/technical.js
++++ b/frontend/technical.js
+@@ -608 +608 @@ function accountingWages(entries,settings,role,name,low,high){
+- const detail=[],daily=new Map(),projects=new Map(),errors=[];
++ const projects=new Map(),errors=[];
+@@ -637,6 +637,5 @@ function accountingWages(entries,settings,role,name,low,high){
+-   const date=isoToJalali(iso),amount=amounts.reduce((sum,value)=>sum+value,0);
+-   for(const part of parts)detail.push([date,code,number,...part]);
+-   if(!daily.has(iso))daily.set(iso,new Map());
+-   const day=daily.get(iso);
+-   day.set(code,(day.get(code)||0)+amount);
+-   projects.set(code,(projects.get(code)||0)+amount);
++   const amount=amounts.reduce((sum,value)=>sum+value,0);
++   if(!projects.has(code))projects.set(code,{days:new Map(),total:0});
++   const project=projects.get(code);
++   project.days.set(iso,(project.days.get(iso)||0)+amount);
++   project.total+=amount;
+@@ -646,5 +645,4 @@ function accountingWages(entries,settings,role,name,low,high){
+- return {
+-  detail,errors,total,
+-  daily:[...daily].flatMap(([iso,day])=>[...day].map(([code,amount])=>[isoToJalali(iso),code,amount])),
+-  projects:[...projects].sort(([a],[b])=>String(a).localeCompare(String(b),"fa",{numeric:true}))
+- };
++ const sortedProjects=[...projects].sort(([a],[b])=>String(a).localeCompare(String(b),"fa",{numeric:true}));
++ const rows=sortedProjects.flatMap(([code,project])=>[...project.days].map(([iso,amount],index)=>
++  [code,isoToJalali(iso),amount,index===0?project.total:""]));
++ return {rows,errors,total};
+@@ -684,6 +682,3 @@ function renderAccountingWages(panel,entries,user){
+-   const sections=[
+-    {name:"جمع پروژه‌ها",headers:["کد پروژه","مبلغ (ریال)"],rows:[...data.projects,["جمع کل",data.total]]},
+-    {name:"جمع روزانه پروژه‌ها",headers:["تاریخ","کد پروژه","مبلغ (ریال)"],rows:data.daily},
+-    {name:"ریز دستمزد",headers:["تاریخ","کد پروژه","شماره گزارش","شرح","کارکرد","نرخ پایه","مبلغ (ریال)"],rows:data.detail}
+-   ];
+-   for(const section of sections)report.append(mEl("h4",null,section.name),namedReportTable(section.name,section.headers,section.rows));
++   const headers=["کد پروژه","تاریخ","جمع کارکرد روز (ریال)","جمع پروژه در بازه (ریال)"];
++   const rows=[...data.rows,["جمع کل","","",data.total]];
++   report.append(namedReportTable("خلاصه کارکرد",headers,rows));
+@@ -697 +692 @@ function renderAccountingWages(panel,entries,user){
+-   if(!data.detail.length){status.textContent="برای این نام و بازه، کارکرد تأییدشده‌ای پیدا نشد.";return;}
++   if(!data.rows.length){status.textContent="برای این نام و بازه، کارکرد تأییدشده‌ای پیدا نشد.";return;}
+@@ -702 +697 @@ function renderAccountingWages(panel,entries,user){
+-    ...sections.map(section=>({name:section.name,rows:[section.headers,...section.rows]})),
++    {name:"خلاصه کارکرد",rows:[headers,...rows]},
+@@ -720 +715 @@ function renderAccountingWages(panel,entries,user){
+-    const body="لطفاً مبلغ "+fa(amount)+" ریال بابت علی‌الحساب کارکرد "+subject+" در بازه "+period+" پرداخت فرمایید و مبلغ مذکور را در حساب بستانکاری "+name+" ثبت کنید. صورت ریز کارکرد و جمع مبالغ هر پروژه به پیوست است.";
++    const body="لطفاً مبلغ "+fa(amount)+" ریال بابت علی‌الحساب کارکرد "+subject+" در بازه "+period+" پرداخت فرمایید و مبلغ مذکور را در حساب بستانکاری "+name+" ثبت کنید. جدول جمع کارکرد روزانه و جمع مبالغ هر پروژه به پیوست است.";
