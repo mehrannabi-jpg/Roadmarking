@@ -11,6 +11,7 @@ on:
       - 'Roadmarking-V20-report-orientation.patch'
       - 'Roadmarking-V20-android-print.patch'
       - 'Roadmarking-V20-accounting.patch'
+      - 'Roadmarking-V20-accounting-summary.patch'
       - 'backend/**'
       - 'package.json'
       - 'capacitor.config.json'
@@ -37,6 +38,7 @@ jobs:
           git apply --unidiff-zero --index Roadmarking-V20-report-orientation.patch
           git apply --unidiff-zero --index Roadmarking-V20-android-print.patch
           git apply --unidiff-zero --index Roadmarking-V20-accounting.patch
+          git apply --unidiff-zero --index Roadmarking-V20-accounting-summary.patch
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
