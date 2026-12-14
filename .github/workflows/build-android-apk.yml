@@ -15,6 +15,7 @@ on:
       - 'Roadmarking-V20-mandegar-brand.patch'
       - 'Roadmarking-V20-measurement-guide.patch'
       - 'Roadmarking-V20-islands-extrusion.patch'
+      - 'Roadmarking-V20-photo-guides.patch'
       - 'backend/**'
       - 'package.json'
       - 'capacitor.config.json'
@@ -45,6 +46,7 @@ jobs:
           git apply --unidiff-zero --index Roadmarking-V20-mandegar-brand.patch
           git apply --unidiff-zero --index Roadmarking-V20-measurement-guide.patch
           git apply --unidiff-zero --index Roadmarking-V20-islands-extrusion.patch
+          git apply --unidiff-zero --index Roadmarking-V20-photo-guides.patch
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
