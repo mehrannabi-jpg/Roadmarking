@@ -1,0 +1,93 @@
+diff --git a/frontend/manual.js b/frontend/manual.js
+index 0f741a2..b40a9f9 100644
+--- a/frontend/manual.js
++++ b/frontend/manual.js
+@@ -31,0 +32,79 @@ function manualSubpatterns(pattern){
++function manualMeasurementGuide(name){
++ const figure=mEl("figure","manual-measurement-guide");
++ const canvas=mEl("canvas","manual-pattern-guide");
++ canvas.width=680;canvas.height=324;
++ canvas.style.cssText="display:block;width:340px;max-width:100%;height:auto;border-radius:8px";
++ figure.style.cssText="margin:8px 0 14px";
++ canvas.setAttribute("role","img");
++ const ctx=canvas.getContext("2d");
++ ctx.scale(2,2);
++ ctx.fillStyle="#142548";ctx.fillRect(0,0,340,162);
++ const paint="#f8fafc",measure="#ffbd72",sample="#81ddf5";
++ function path(points,color,width=2,dash=[]){
++  ctx.strokeStyle=color;ctx.lineWidth=width;ctx.setLineDash(dash);ctx.beginPath();
++  points.forEach(([x,y],i)=>i?ctx.lineTo(x,y):ctx.moveTo(x,y));ctx.stroke();ctx.setLineDash([]);
++ }
++ function label(value,x,y,color=measure){
++  ctx.fillStyle=color;ctx.font="bold 13px sans-serif";ctx.textAlign="center";ctx.fillText(value,x,y);
++ }
++ function dimension(x1,y1,x2,y2,value,x,y,color=measure){
++  const angle=Math.atan2(y2-y1,x2-x1);
++  path([[x1,y1],[x2,y2]],color);
++  for(const [a,b,d] of [[x1,y1,angle],[x2,y2,angle+Math.PI]]){
++   path([[a+7*Math.cos(d-.55),b+7*Math.sin(d-.55)],[a,b],
++    [a+7*Math.cos(d+.55),b+7*Math.sin(d+.55)]],color);
++  }
++  label(value,x,y,color);
++ }
++ let caption;
++ if(name==="فلش هشتی"){
++  path([[55,103],[160,40],[265,103]],paint,12);
++  path([[157,38],[261,101]],measure,2,[5,4]);
++  path([[165,25],[272,89]],measure,1,[3,3]);
++  dimension(172,23,274,84,"طول یک شاخه",247,33);
++  dimension(96,71,104,86,"عرض رنگ",66,65,sample);
++  label("شاخهٔ ۱",99,122,paint);label("شاخهٔ ۲",222,122,paint);
++  caption="متر را در امتداد هر شاخه بگیرید. عرض را عمود بر همان شاخه و فقط روی قسمت رنگ‌شده بگیرید. هر هشتی کامل دو شاخه دارد. شاخه‌هایی با طول یا عرض متفاوت را در ردیف جدا ثبت کنید.";
++ }else if(name==="بلوک عابر پیاده"){
++  ctx.fillStyle=paint;
++  for(const x of [73,121,169,217])ctx.fillRect(x,36,23,74);
++  dimension(49,36,49,110,"طول بلوک",57,131);
++  dimension(73,24,96,24,"عرض ثابت ۵۰ سانتی‌متر",135,15,sample);
++  label("۴ بلوک رنگ‌شده",165,145,paint);
++  caption="طول یک بلوک را از ابتدا تا انتهای قسمت رنگ‌شده بگیرید و تعداد بلوک‌ها را بشمارید. فاصلهٔ خالی بین بلوک‌ها را حساب نکنید. عرض در فرم ۵۰ سانتی‌متر ثابت است.";
++ }else if(name==="هاشور مثلث"){
++  path([[51,115],[270,115],[190,35],[51,115]],paint);
++  for(const x of [101,125,149,173,197,221])path([[x,108],[x+23,Math.max(51,99-(x-101)*.35)]],paint,4);
++  path([[190,35],[190,115]],sample,1,[4,3]);
++  dimension(190,35,190,115,"ارتفاع عمود",240,64,sample);
++  dimension(51,132,270,132,"طول قاعده",160,151);
++  caption="قاعده را از دو سرِ ضلع مبنا بگیرید. ارتفاع، فاصلهٔ عمودی نوک تا قاعده است. تعداد مثلث‌های هم‌اندازه را وارد کنید.";
++ }else{
++  const bed=[[31,69],[82,61],[136,69],[195,47],[252,44],[305,54],[305,115],[31,115]];
++  const outline=new Path2D();
++  bed.forEach(([x,y],i)=>i?outline.lineTo(x,y):outline.moveTo(x,y));
++  outline.closePath();
++  ctx.fillStyle="#a62f37";ctx.fill(outline);
++  path([...bed,bed[0]],paint,1);
++  ctx.save();ctx.clip(outline);
++  const strips=[[[37,60],[57,116]],[[100,55],[124,116]],
++   [[180,53],[208,115]],[[263,42],[298,116]]];
++  for(const strip of strips)path(strip,paint,7);
++  ctx.restore();
++  dimension(31,130,305,130,"۱. طول کل بستر در امتداد مسیر",168,151);
++  dimension(73,62,73,115,"۲. عرض نمونهٔ ۱",83,47,sample);
++  dimension(147,65,147,115,"عرض نمونهٔ ۲",153,34,sample);
++  dimension(180,53,208,115,"۳. طول نوار سفید",252,28);
++  path([[218,32],[194,79]],measure,1,[3,3]);
++  caption="۱. طول کل بستر قرمز را در امتداد مسیر، از ابتدای قطعه تا انتهای آن، اندازه بگیرید. ۲. عرض بستر قرمز را در چند نقطه عمود بر مسیر، از لبهٔ سمت سواره‌رو تا لبهٔ کنار جدول، بگیرید و هر عرض را جدا ثبت کنید. اگر عرض ناگهان تغییر می‌کند، قطعه را در محل تغییر جدا ثبت کنید و طول و عرض‌های هر قطعه را مستقل بگیرید. ۳. طول هر نوار سفید را از یک سر نوار تا سر دیگر در امتداد مورب خود نوار بگیرید و جدا ثبت کنید. عدد ۰٫۵ متر عرض ثابت نوار در فرم است. همهٔ اندازه‌ها را به متر وارد کنید.";
++
++ }
++ canvas.setAttribute("aria-label","راهنمای اندازه‌گیری "+name+"، "+caption);
++ figure.append(canvas,mEl("figcaption","hint",caption));
++ if(name==="هاشور سرد و دوجزیی"){
++  figure.append(mEl("p","hint","نمونهٔ ثبت با عرض متغیر: طول کل ۱۰ متر، عرض‌های نمونه ۲ و ۳ متر، و طول یک نوار دوجزیی ۲ متر. با روش فعلی فرم، میانگین عرض ۲٫۵ متر و مساحت تقریبی کل بستر ۲۵ مترمربع است. پس از کسر ۱ مترمربع نوار، مساحت خالص سرد ۲۴ مترمربع می‌شود."));
++ }
++
++ return figure;
++}
++
+@@ -32,0 +112 @@ function manualPatternGuide(name){
++ if(["فلش هشتی","بلوک عابر پیاده","هاشور مثلث","هاشور سرد و دوجزیی"].includes(name))return manualMeasurementGuide(name);
+diff --git a/frontend/sw.js b/frontend/sw.js
+index 0913b17..d25c6e5 100644
+--- a/frontend/sw.js
++++ b/frontend/sw.js
+@@ -1 +1 @@
+-const CACHE_NAME="roadmarking-offline-v20-mandegar-brand";const FILES=["./","./index.html","./styles.css","./config.js","./v8.js","./manual.js","./technical.js","./warehouse.js","./app.js","./manifest.webmanifest","./roadmarking-logo-192.png","./roadmarking-logo-512.png"];
++const CACHE_NAME="roadmarking-offline-v20-measurement-guide";const FILES=["./","./index.html","./styles.css","./config.js","./v8.js","./manual.js","./technical.js","./warehouse.js","./app.js","./manifest.webmanifest","./roadmarking-logo-192.png","./roadmarking-logo-512.png"];
