@@ -765,7 +765,7 @@ def list_contract_tasks(user: User = Depends(get_current_user), db: Session = De
     elif user.role != "admin":
         raise HTTPException(403, "دسترسی به پیگیری قراردادها مجاز نیست")
     return [
-        {"id": task.id, "assignee_name": name, "contract_number": task.contract_number,
+        {"id": task.id, "assignee_id": task.assignee_id, "assignee_name": name, "contract_number": task.contract_number,
          "region": task.region, "kind": task.kind, "statement_number": task.statement_number,
          "final_statement": task.final_statement, "description": task.description,
          "status": task.status, "revision": task.revision, "history": task.history,
@@ -783,6 +783,33 @@ def create_contract_task(payload: ContractTaskInput, _: User = Depends(require_a
     db.add(task)
     db.commit()
     return {"id": task.id}
+
+
+class ContractTaskEdit(ContractTaskInput):
+    revision: int = Field(ge=0)
+
+
+@app.put("/api/contract-tasks/{task_id}", status_code=204)
+def edit_contract_task(task_id: int, payload: ContractTaskEdit,
+                       admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    task = db.get(ContractTask, task_id)
+    if task is None:
+        raise HTTPException(404, "فعالیت پیدا نشد")
+    if task.status == "closed" or task.revision != payload.revision:
+        raise HTTPException(409, "فعالیت بسته شده یا تغییر کرده است. فهرست را تازه‌سازی کنید.")
+    if task.assignee_id != payload.assignee_id:
+        raise HTTPException(422, "ناظر مسئول در ویرایش فعالیت قابل تغییر نیست")
+    values = payload.model_dump(exclude={"revision"})
+    if all(getattr(task, field) == value for field, value in values.items()):
+        return
+    entry = {"action": "edit", "note": "مشخصات فعالیت ویرایش شد", "author": admin.display_name,
+             "at": datetime.utcnow().isoformat() + "Z"}
+    changed = db.execute(update(ContractTask)
+                         .where(ContractTask.id == task_id, ContractTask.revision == payload.revision)
+                         .values(**values, revision=task.revision + 1, history=[*task.history, entry]))
+    if changed.rowcount != 1:
+        raise HTTPException(409, "فعالیت هم‌زمان تغییر کرده است. فهرست را تازه‌سازی کنید.")
+    db.commit()
 
 
 @app.post("/api/contract-tasks/{task_id}/updates", status_code=204)
