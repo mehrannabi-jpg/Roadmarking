@@ -3,7 +3,7 @@ name: Build Roadmarking Android APK
 on:
   workflow_dispatch:
   push:
-    branches: [main, v20-development, v20-wage-layout]
+    branches: [main, v20-development, v20-wage-layout, release/v20-contract-follow-up]
     paths:
       - 'frontend/**'
       - 'backend/**'
