@@ -285,3 +285,194 @@ button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visi
  .workspace-tabs button { padding-inline: .55rem; }
  .print-toolbar { flex-wrap: wrap; }
 }
+
+:root {
+  --surface: #fff;
+  --canvas: #f2f6f7;
+  --ink: #172f42;
+  --line: #d7e3e9;
+  --accent: #176358;
+  color: var(--ink);
+  background: var(--canvas);
+}
+.topbar {
+  background: #19384e;
+  border-block-end: 3px solid #d5ab59;
+}
+.container { max-width: 1240px; }
+.panel {
+  background: var(--surface);
+  border-color: var(--line);
+  padding: clamp(14px, 2.4vw, 26px);
+  box-shadow: 0 4px 16px #172f420c;
+}
+.panel > h2 { color: var(--ink); }
+.button.primary { background: var(--accent); }
+.button.secondary { background: #eaf3f3; color: #174940; }
+button:focus-visible, summary:focus-visible, select:focus-visible {
+  outline: 2px solid #187569;
+  outline-offset: 3px;
+}
+.technical-tabs {
+  padding: .5rem;
+  background: #e6eef2;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.technical-tabs button { margin: 0; min-height: 44px; }
+.technical-tabs .active {
+  background: #19384e;
+  border-block-end: 3px solid #d5ab59;
+  color: #fff;
+}
+#technical-panels > .panel + .panel { margin-block-start: 1rem; }
+#technical-panels .manual-block { border-color: var(--line); }
+#technical-panels .manual-grid:has(input[type="search"]) {
+  background: #f5f8fa;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: .8rem;
+  margin-block-end: 1rem;
+}
+.wage-summary-row {
+  border-inline-start: 3px solid var(--accent);
+  border-color: var(--line);
+  border-inline-start-color: var(--accent);
+}
+.wage-detail { overflow-x: auto; }
+@media (max-width: 700px) {
+  .wage-summary-line { flex-direction: column; align-items: stretch; overflow: visible; }
+  .wage-summary-meta { min-width: 0; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .55rem; }
+  .wage-summary-actions { min-width: 0; flex-wrap: wrap; }
+  .wage-summary-actions button { min-height: 40px; }
+}
+
+:root {
+  --brand-navy: #10134f;
+  --brand-orange: #f66a19;
+  --accent: #303577;
+  --canvas: #f2f4fa;
+  --surface: #fff;
+  --ink: #1d2347;
+  --line: #dce1f0;
+}
+.topbar {
+  background: linear-gradient(110deg, #1d2563, var(--brand-navy));
+  border-block-end-color: var(--brand-orange);
+}
+.workspace-tabs, .technical-tabs {
+  background: #e9edf8;
+  border-color: var(--line);
+}
+.workspace-tabs button.active, .technical-tabs button.active {
+  background: var(--brand-navy);
+  border-block-end-color: var(--brand-orange);
+}
+.button.secondary { background: #edf0fc; color: #242a69; }
+.button.primary:hover { background: #25295f; }
+.crew-choice { background: #fff4ea; border-color: #facda9; }
+.report-day {
+  background: #f7f8fd;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  margin-block: .7rem;
+  padding-inline: .8rem;
+}
+.report-day > summary {
+  cursor: pointer;
+  min-height: 46px;
+  padding-block: .7rem;
+  color: var(--ink);
+  list-style-position: inside;
+}
+.report-day > summary > span {
+  float: inline-end;
+  background: #e6e9f8;
+  border-radius: 99px;
+  padding: .12rem .65rem;
+  font-size: .82rem;
+}
+.report-day[open] > summary { border-block-end: 1px solid var(--line); }
+.receipt-day-table, .technical-report-card { overflow-x: auto; }
+.technical-report-card { display: block; }
+.catalog-action-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: .45rem;
+  margin-block: .3rem;
+}
+.catalog-action-row .button { margin: 0; }
+
+:root {
+  --navy-surface: #edf0fa;
+  --orange-surface: #fff1e6;
+  --orange-action: #a63c0b;
+}
+.workspace-banner, .manual-banner, .axial-banner {
+  background: linear-gradient(115deg, var(--brand-navy), #293777);
+  border-inline-start: 4px solid var(--brand-orange);
+}
+.workspace-banner p { color: #eef0ff; }
+.workspace-banner .eyebrow { color: #ffd6b9; }
+.manual-line, .warehouse-view, .warehouse-item-editor, .manual-block,
+#technical-panels .manual-grid:has(input[type="search"]) {
+  border-color: var(--line);
+  background: #f7f8fd;
+}
+.totals div, .report-table th, .manual-report-table th, .warehouse-table th,
+.report-card button, .gps-button, .calendar-head button {
+  background: var(--navy-surface);
+  color: var(--brand-navy);
+}
+.totals strong, .manual-line output { color: var(--brand-navy); }
+.report-summary { border-inline-start-color: var(--brand-orange); }
+.print-toolbar { background: var(--brand-navy); color: #fff; }
+.operation-review-group, .admin-password-editor {
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  margin-block: .7rem;
+  overflow: hidden;
+}
+.operation-review-group > summary, .admin-password-editor > summary {
+  cursor: pointer;
+  background: var(--navy-surface);
+  color: var(--brand-navy);
+  padding: .8rem 1rem;
+}
+.operation-review-group > summary > span { margin-inline-start: .7rem; }
+.operation-review-status {
+  display: inline-block;
+  background: var(--orange-surface);
+  color: #7a2e0d;
+  border-radius: 99px;
+  padding: .16rem .6rem;
+  font-size: .85rem;
+}
+.operation-review-group .technical-report-card { margin: 0; border: 0; }
+.operation-review-actions { margin-top: .8rem; }
+.button.report-approve, .report-card button.report-approve {
+  background: var(--orange-action);
+  border: 1px solid transparent;
+  color: #fff;
+  font-weight: 700;
+}
+.button.report-approve:hover { background: #83300a; }
+.admin-password-editor form { padding: .75rem; align-items: end; }
+.admin-password-editor form .button { margin: 0; }
+.admin-password-editor form [role="status"] { grid-column: 1/-1; margin: 0; }
+button:focus-visible, summary:focus-visible, select:focus-visible, input:focus-visible {
+  outline-color: #b94a16;
+}
+
+.print-orientation {
+  display: inline-flex;
+  gap: .35rem;
+}
+.print-orientation button[aria-pressed="true"] {
+  background: #ffe4cc;
+  color: #612405;
+  box-shadow: inset 0 -2px 0 var(--brand-orange);
+}

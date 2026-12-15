@@ -3,10 +3,12 @@ name: Build Roadmarking Android APK
 on:
   workflow_dispatch:
   push:
-    branches: [main, v20-development]
+    branches: [main, v20-development, v20-wage-layout]
     paths:
       - 'frontend/**'
+      - 'backend/**'
       - 'package.json'
+      - 'android-native/**'
       - 'capacitor.config.json'
       - '.github/workflows/build-android-apk.yml'
 
@@ -39,6 +41,7 @@ jobs:
         run: |
           npx cap add android
           npx cap sync android
+          cp android-native/*.java android/app/src/main/java/ir/roadmarking/app/
       - name: Generate Android launcher icons from approved geometric logo
         run: |
           python -m pip install Pillow

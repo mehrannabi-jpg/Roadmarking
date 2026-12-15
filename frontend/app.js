@@ -27,7 +27,7 @@ function jalaliToISO(value) {
     const d = new Date(start); d.setDate(start.getDate()+offset);
     const p = new Intl.DateTimeFormat("en-u-ca-persian", {year:"numeric",month:"numeric",day:"numeric"}).formatToParts(d);
     const get = t => Number(p.find(x=>x.type===t)?.value);
-    if (get("year")===wanted[0] && get("month")===wanted[1] && get("day")===wanted[2]) return d.toISOString().slice(0,10);
+    if (get("year")===wanted[0] && get("month")===wanted[1] && get("day")===wanted[2]) return [d.getFullYear(),String(d.getMonth()+1).padStart(2,"0"),String(d.getDate()).padStart(2,"0")].join("-");
   }
   throw new Error("تاریخ شمسی واردشده معتبر نیست.");
 }
@@ -69,18 +69,38 @@ async function loadReportPeople(){
  if(!currentUser()||LOCAL_DEMO||!API_BASE)return;
  const response=await fetch(API_BASE+"/api/auth/report-people",{headers:authHeaders()});
  if(response.ok)peopleDirectory=await response.json();
+ return peopleDirectory;
+}
+async function archiveReportAccount(id){
+ const response=await fetch(API_BASE+"/api/admin/users/"+id+"/archive",{
+  method:"POST",headers:authHeaders({"Content-Type":"application/json"}),body:"{}"
+ });
+ if(!response.ok)throw Error(apiSaveError(await response.json()));
+ peopleDirectory=peopleDirectory.filter(person=>person.id!==id);
+ assignAxialSupervisor();
+}
+function personNameKey(name){
+ return String(name??"").normalize("NFKC").replace(/[يى]/g,"ی").replace(/ك/g,"ک").replace(/[\s‌‍]+/g,"").toLowerCase();
+}
+function registeredPeople(role){
+ const people=new Map();
+ for(const person of peopleDirectory){
+  const key=personNameKey(person.name);
+  if(person.role===role&&key&&!people.has(key))people.set(key,person);
+ }
+ return [...people.values()];
 }
 function assignAxialSupervisor(){
- const input=document.getElementById("supervisor"),user=currentUser();
- if(!input.dataset.originalOptions)input.dataset.originalOptions=input.innerHTML;
- input.innerHTML=input.dataset.originalOptions;
- input.disabled=false;
+ const input=document.getElementById("supervisor"),user=currentUser(),previous=input.value;
  if(user?.role==="supervisor"){
   input.replaceChildren(new Option(user.display_name,user.display_name));
   input.disabled=true;
- }else if(user?.role==="admin"&&peopleDirectory.some(person=>person.role==="supervisor")){
-  input.replaceChildren(new Option("انتخاب ناظر",""),...peopleDirectory.filter(person=>person.role==="supervisor").map(person=>new Option(person.name,person.name)));
+  return;
  }
+ input.disabled=false;
+ input.replaceChildren(new Option("انتخاب ناظر",""),
+  ...registeredPeople("supervisor").map(person=>new Option(person.name,person.name)));
+ if([...input.options].some(option=>option.value===previous))input.value=previous;
 }
 function mountAccountSettings(){
  const panel=mEl("section","panel");panel.id="account-panel";panel.hidden=true;
@@ -160,7 +180,7 @@ async function login(event) {
     sessionStorage.setItem(USER_KEY, JSON.stringify(data.user));
     document.getElementById("login-form").reset();
     message.textContent = "";
-    await Promise.all([loadRegionProjects(),loadDualWageRates(),loadManualPaintRates(),loadManualLayouts(),loadReportPeople().catch(()=>{})]);
+    await Promise.all([loadRegionProjects(),loadDualWageRates(),loadManualPaintRates(),loadManualSupplements(),loadManualLayouts(),loadReportPeople().catch(()=>{})]);
     updateAuthView();
     await loadReports();
   } catch (error) { message.textContent = error.message || "ارتباط با سرور برقرار نشد."; }
@@ -225,6 +245,28 @@ function addRow() {
   const operation = fragment.querySelector(".operation-row");
   configureAxialMaterials(operation);
   const type = fragment.querySelector(".marking-type");
+  const method=operation.querySelector(".pay-method"),width=operation.querySelector(".extrusion-width"),
+   standardWidth=operation.querySelector(".width-cm"),count=operation.querySelector(".line-count"),
+   length=operation.querySelector(".length"),guide=operation.querySelector(".extrusion-guide");
+  guide.append(manualPatternGuide("اکستروژن عرضی"));
+  let extrusion=false;
+  method.addEventListener("change",()=>{
+   const next=isTransverseExtrusion({pay_method:method.value});
+   if(next!==extrusion){
+    count.value=next?"3":"1";
+    if(next){type.value="منقطع";filled.value="";empty.value="";}
+    extrusion=next;
+   }
+   guide.hidden=!next;width.disabled=!next;width.required=next;
+   width.closest("label").hidden=!next;standardWidth.closest("label").hidden=next;standardWidth.disabled=next;
+   type.disabled=next;
+   count.previousSibling.textContent=next?"تعداد اجرا در همین آدرس":"تعداد خط";
+   length.previousSibling.textContent=next?"طول هر اجرا (متر)":"متراژ هر خط (متر)";
+   filled.previousSibling.textContent=next?"طول پر لقمه (سانتی‌متر)":"قسمت پر";
+   empty.previousSibling.textContent=next?"فاصلهٔ خالی بین لقمه‌ها (سانتی‌متر)":"قسمت خالی";
+   filled.required=next;empty.required=next;
+   toggleParts();
+  });
   const filled = fragment.querySelector(".filled-parts"), empty = fragment.querySelector(".empty-parts");
   const toggleParts = () => {
     const continuous = type.value === "ممتد";
@@ -239,7 +281,8 @@ function addRow() {
 }
 function collectRows() {
   return [...rows.querySelectorAll(".operation-row")].map(row => {
-    const continuous = row.querySelector(".marking-type").value === "ممتد";
+    const extrusion=isTransverseExtrusion({pay_method:row.querySelector(".pay-method").value});
+    const continuous = !extrusion&&row.querySelector(".marking-type").value === "ممتد";
     const filled = continuous ? 1 : number(".filled-parts", row);
     const empty = continuous ? 0 : number(".empty-parts", row);
     const ratio = filled + empty > 0 ? filled / (filled + empty) : 0;
@@ -247,7 +290,7 @@ function collectRows() {
       address: row.querySelector(".address").value.trim(),
       start_lat: row.dataset.startLat?Number(row.dataset.startLat):null, start_lon: row.dataset.startLon?Number(row.dataset.startLon):null,
       end_lat: row.dataset.endLat?Number(row.dataset.endLat):null, end_lon: row.dataset.endLon?Number(row.dataset.endLon):null,
-      width_cm: Number(row.querySelector(".width-cm").value),
+      width_cm: extrusion?Math.round(number(".extrusion-width",row)*100):Number(row.querySelector(".width-cm").value),
       color: row.querySelector(".line-color").value,
       material: row.querySelector(".line-material").value,
       primer: row.querySelector(".line-primer").checked,
@@ -289,13 +332,14 @@ function updateOpeningBalances() {
   document.getElementById("thinner-opening").value = (latest ? Number(latest.thinner_balance || 0) : 0)||"";
 }
 function averageConsumption(consumedKg, effectiveMeters) { return effectiveMeters > 0 ? (Number(consumedKg || 0) * 1000) / effectiveMeters : null; }
-function colorEffectiveLengths(items) { return { white: (items || []).filter(x => x.color === "سفید").reduce((s,x)=>s+axialMarkingMeasure(x).useful,0), yellow: (items || []).filter(x => x.color === "زرد").reduce((s,x)=>s+axialMarkingMeasure(x).useful,0) }; }
+function colorEffectiveLengths(items) { return { white: (items || []).filter(x => !isTransverseExtrusion(x)&&x.color === "سفید").reduce((s,x)=>s+axialMarkingMeasure(x).useful,0), yellow: (items || []).filter(x => !isTransverseExtrusion(x)&&x.color === "زرد").reduce((s,x)=>s+axialMarkingMeasure(x).useful,0) }; }
 function updateTotals() {
   updateOpeningBalances();
   const currentItems = collectRows();
-  const effective = currentItems.reduce((sum,item)=>sum+item.effective_length_m,0);
+  const effective = effectiveTotal(currentItems);
+  const area=currentItems.reduce((sum,item)=>sum+transverseUsefulArea(item),0);
   const colorLengths = colorEffectiveLengths(currentItems), consumption = calculate();
-  document.getElementById("effective-total").textContent = fa(effective) + " متر";
+  document.getElementById("effective-total").textContent = fa(effective) + " متر"+(area>0?" | اکستروژن عرضی: "+fa(area)+" مترمربع مفید":"");
   const whiteAverage=averageConsumption(consumption.white_consumed,colorLengths.white), yellowAverage=averageConsumption(consumption.yellow_consumed,colorLengths.yellow);
   document.getElementById("white-average").textContent = whiteAverage === null ? "— گرم/متر" : fa(whiteAverage) + " گرم/متر";
   document.getElementById("yellow-average").textContent = yellowAverage === null ? "— گرم/متر" : fa(yellowAverage) + " گرم/متر";
@@ -346,18 +390,15 @@ function axialMarkingMeasure(item){
   (parts>0?total*filled/parts:0):Number(item.effective_length_m??total*Number(item.fill_ratio??1));
  return {total,filled,empty,useful};
 }
-function effectiveTotal(items){return(items||[]).reduce((sum,item)=>sum+axialMarkingMeasure(item).useful,0);}
+function isTransverseExtrusion(item){return item.pay_method==="اکستروژن عرضی";}
+function transverseUsefulArea(item){
+ return isTransverseExtrusion(item)?mRound(axialMarkingMeasure(item).useful*Number(item.width_cm||0)/100):0;
+}
+function effectiveTotal(items){return(items||[]).filter(item=>!isTransverseExtrusion(item)).reduce((sum,item)=>sum+axialMarkingMeasure(item).useful,0);}
 function escapeHtml(value){return String(value??"").replace(/[&<>"']/g,ch=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));}
-function printReport(report,autoPrint){
- const colorLengths=colorEffectiveLengths(report.items),whiteAvg=averageConsumption(report.white_consumed,colorLengths.white),yellowAvg=averageConsumption(report.yellow_consumed,colorLengths.yellow);
- const gps=(lat,lon)=>lat!=null&&lon!=null?Number(lat).toFixed(6)+', '+Number(lon).toFixed(6):'—';
- const rowsHtml=(report.items||[]).map((item,i)=>{const {total,filled,empty,useful}=axialMarkingMeasure(item);return '<tr><td>'+fa(i+1)+'</td><td>'+escapeHtml(item.address)+'</td><td>'+fa(item.width_cm??15)+'</td><td>'+escapeHtml(item.color||'—')+'</td><td>'+escapeHtml(item.marking_type)+'</td><td>'+fa(item.line_count||1)+'</td><td>'+fa(item.length_m)+'</td><td>'+fa(total)+'</td><td>'+fa(filled)+'</td><td>'+fa(empty)+'</td><td>'+fa(useful)+'</td><td>'+gps(item.start_lat,item.start_lon)+'</td><td>'+gps(item.end_lat,item.end_lon)+'</td><td>'+escapeHtml(item.material||'—')+'</td><td>'+[item.primer?'پرایمر':'',item.lacquer?'لاک':'',item.glass_beads?'گلاسبید':''].filter(Boolean).join('، ')+'</td></tr>';}).join('');
- const content=mEl("section");
- content.innerHTML='<h1>گزارش روزانه عملیات خط‌کشی معابر</h1>'+
- '<div class="meta"><div>تاریخ: '+isoToJalali(report.report_date)+'</div><div>دستگاه: '+escapeHtml(report.device_name||'—')+'</div><div>منطقه: '+escapeHtml(report.region||'—')+'</div><div>کد پروژه: '+escapeHtml(projectCode(report))+'</div><div>اپراتور: '+escapeHtml(report.operator||'—')+'</div><div>کمک‌اپراتور: '+escapeHtml(report.assistant_operator||'—')+'</div><div>ناظر: '+escapeHtml(report.supervisor_name||'—')+'</div><div>اکیپ خط‌نگهدار: '+escapeHtml(report.line_maintenance_team||'—')+'</div><div>تعداد نفرات: '+fa(report.line_maintenance_count||0)+'</div><div>خودرو: '+(report.vehicle_passenger?'سواری ':'')+(report.vehicle_nissan?'نیسان':'')+'</div></div>'+
- '<div class="stock"><div>سفید؛ قبلی: '+fa(report.white_opening)+'</div><div>سفید؛ دریافتی: '+fa(report.white_received)+'</div><div>سفید؛ مصرف: '+fa(report.white_consumed)+'</div><div>سفید؛ مانده: '+fa(report.white_balance)+'</div><div>زرد؛ قبلی: '+fa(report.yellow_opening)+'</div><div>زرد؛ دریافتی: '+fa(report.yellow_received)+'</div><div>زرد؛ مصرف: '+fa(report.yellow_consumed)+'</div><div>زرد؛ مانده: '+fa(report.yellow_balance)+'</div><div>تینر؛ قبلی: '+fa(report.thinner_opening)+'</div><div>تینر؛ دریافتی: '+fa(report.thinner_received)+'</div><div>تینر؛ مصرف: '+fa(report.thinner_consumed)+'</div><div>تینر؛ مانده: '+fa(report.thinner_balance)+'</div></div>'+
- '<table><thead><tr><th>ردیف</th><th>آدرس</th><th>عرض</th><th>رنگ</th><th>نوع</th><th>تعداد</th><th>هر خط</th><th>مجموع</th><th>پر</th><th>خالی</th><th>مفید</th><th>GPS شروع</th><th>GPS پایان</th><th>قلم مصرفی</th><th>افزودنی‌ها</th></tr></thead><tbody>'+rowsHtml+'</tbody></table><div class="sum">جمع کل طول مفید: '+fa(effectiveTotal(report.items))+' متر</div><div class="sum">میانگین مصرف سفید: '+(whiteAvg===null?'—':fa(whiteAvg)+' گرم/متر')+' | میانگین مصرف زرد: '+(yellowAvg===null?'—':fa(yellowAvg)+' گرم/متر')+'</div>'+'<h2>میانگین مصرف رنگ</h2>'+reportPaintRatesTable('axial',report).outerHTML+reportSignatureTable(report).outerHTML;
- showPortraitReport(content,autoPrint);
+function printReport(report){
+ const work=centralWorkReports.find(item=>item.request_id===report.work_flow);
+ return openTechnicalReport({kind:"axial",report,work});
 }
 function filteredAxialReports(reports,remoteReports){
  const all=new Map(),key=r=>r.work_flow||r.client_id||(r.server_id?"s"+r.server_id:remoteReports.includes(r)?"s"+r.id:"l"+r.id);
@@ -368,16 +409,23 @@ function filteredAxialReports(reports,remoteReports){
 }
 function renderReports(reports,remoteReports=[]){
  const target=document.getElementById("reports");target.replaceChildren();
- for(const r of filteredAxialReports(reports,remoteReports)){const no=r.report_no||r.id;const date=isoToJalali(r.report_date);target.append(reportSummary([date,r.operator||r.device_name,fa(no),r.region+" | "+projectCode(r)],[["نمایش",()=>printReport(r,false)],["چاپ / PDF",()=>printReport(r,true)],["اکسل",()=>exportReportsExcel([r])]]));}
+ for(const r of filteredAxialReports(reports,remoteReports)){const no=r.report_no||r.id;const date=isoToJalali(r.report_date);target.append(reportSummary([date,r.operator||r.device_name,fa(no),r.region+" | "+projectCode(r)],[["نمایش / چاپ",()=>printReport(r)],["اکسل",()=>exportFullTechnicalReport({kind:"axial",report:r,work:centralWorkReports.find(item=>item.request_id===r.work_flow)},target)]]));}
  if(!target.children.length)target.textContent="گزارشی یافت نشد.";
 }
 async function exportReportsExcel(selected){
  const all=Array.isArray(selected)?selected:filteredAxialReports(readReports(),remoteReportsCache);if(!all.length){statusEl.textContent="گزارشی برای خروجی گرفتن وجود ندارد.";return;}
- const headers=["شماره گزارش","تاریخ شمسی","دستگاه","منطقه","کد پروژه","اپراتور","کمک اپراتور","ناظر","اکیپ خط‌نگهدار","تعداد نفرات","سواری","نیسان","موجودی قبلی سفید","دریافتی سفید","مصرف سفید","مانده سفید","موجودی قبلی زرد","دریافتی زرد","مصرف زرد","مانده زرد","موجودی قبلی تینر","دریافتی تینر","مصرف تینر","مانده تینر","آدرس","عرض سانتی‌متر","رنگ","نوع خط‌کشی","تعداد خط","متراژ هر خط","مجموع متراژ","قسمت پر","قسمت خالی","طول مفید","GPS ابتدای کار","GPS انتهای کار","قلم مصرفی","پرایمر","لاک","گلاسبید"];
- const lines=[headers];
- all.forEach(report=>(report.items||[]).forEach(item=>{const m=axialMarkingMeasure(item);lines.push([report.report_no||report.id,isoToJalali(report.report_date),report.device_name,report.region,projectCode(report),report.operator,report.assistant_operator,report.supervisor_name,report.line_maintenance_team,report.line_maintenance_count,report.vehicle_passenger?"بله":"خیر",report.vehicle_nissan?"بله":"خیر",report.white_opening,report.white_received,report.white_consumed,report.white_balance,report.yellow_opening,report.yellow_received,report.yellow_consumed,report.yellow_balance,report.thinner_opening,report.thinner_received,report.thinner_consumed,report.thinner_balance,item.address,item.width_cm,item.color,item.marking_type,item.line_count,item.length_m,m.total,m.filled,m.empty,m.useful,item.start_lat!=null&&item.start_lon!=null?item.start_lat+", "+item.start_lon:"",item.end_lat!=null&&item.end_lon!=null?item.end_lat+", "+item.end_lon:"",item.material,yesNo(item.primer),yesNo(item.lacquer),yesNo(item.glass_beads)]);}));
- const inventory=all.map(r=>[r.report_no||r.id,isoToJalali(r.report_date),r.device_name,r.region,projectCode(r), ...["white","yellow","thinner"].flatMap(material=>["opening","received","consumed","balance"].map(field=>r[material+"_"+field]))]);
- try{await saveXlsxFile([{name:"عملیات",rows:lines.map(row=>[...row.slice(0,12),...row.slice(24)]),totals:[18,21]},{name:"موجودی گزارش",rows:[[...headers.slice(0,5),...headers.slice(12,24)],...inventory],totals:[6,7,10,11,14,15]},paintRatesSheet(all,"axial")],"roadmarking-"+jalaliToday().replaceAll("/","-")+".xlsx",document.getElementById("reports"));}catch(e){alert(e.message);}
+ const headers=["شماره گزارش","تاریخ شمسی","دستگاه","منطقه","کد پروژه","اپراتور","کمک‌اپراتور","ناظر","اکیپ خط‌نگهدار","تعداد نیرو","سواری","نیسان"];
+ const reportRows=all.map(r=>[r.report_no||r.id,isoToJalali(r.report_date),r.device_name,r.region,projectCode(r),
+  r.operator,r.assistant_operator,r.supervisor_name,r.line_maintenance_team,r.line_maintenance_count,yesNo(r.vehicle_passenger),yesNo(r.vehicle_nissan)]);
+ const stock=["موجودی قبلی","دریافتی","مصرف","مانده"];
+ const stockHeaders=["سفید","زرد","تینر"].flatMap(color=>stock.map(label=>label+" "+color));
+ const inventory=all.map((r,index)=>[...reportRows[index].slice(0,5),...["white","yellow","thinner"].flatMap(color=>
+  ["opening","received","consumed","balance"].map(field=>r[color+"_"+field]))]);
+ try{
+  await saveXlsxFile([operationExportSheet("axial",all),{name:"مشخصات گزارش",rows:[headers,...reportRows]},
+   {name:"موجودی گزارش",rows:[[...headers.slice(0,5),...stockHeaders],...inventory],totals:[6,7,10,11,14,15]},
+   paintRatesSheet(all,"axial")],"roadmarking-"+jalaliToday().replaceAll("/","-")+".xlsx",document.getElementById("reports"));
+ }catch(error){showSaveFeedback(error.message,true);}
 }
 async function loadReports(){
  const user=currentUser(),modes=accountWorkspaces(user);
@@ -464,7 +512,7 @@ async function refreshSessionAccount(){
   else if(response.status===401)logout();
  }catch{ /* Existing offline session may still be used. */ }
 }
-mountWorkspaceChoice();mountAccountSettings();addRow();refreshSessionAccount().then(()=>Promise.all([loadRegionProjects(),loadDualWageRates(),loadManualPaintRates(),loadManualLayouts(),loadReportPeople().catch(()=>{})])).then(()=>{updateAuthView();loadReports();});updateOpeningBalances();updateTotals();
+mountWorkspaceChoice();mountAccountSettings();addRow();refreshSessionAccount().then(()=>Promise.all([loadRegionProjects(),loadDualWageRates(),loadManualPaintRates(),loadManualSupplements(),loadManualLayouts(),loadReportPeople().catch(()=>{})])).then(()=>{updateAuthView();loadReports();});updateOpeningBalances();updateTotals();
 
 const passwordToggle=document.getElementById("toggle-password");if(passwordToggle){passwordToggle.onclick=()=>{const p=document.getElementById("login-password"),show=p.type==="password";p.type=show?"text":"password";passwordToggle.textContent=show?"پنهان":"نمایش";passwordToggle.setAttribute("aria-pressed",String(show));};}
 

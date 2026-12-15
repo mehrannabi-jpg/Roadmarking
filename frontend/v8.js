@@ -59,12 +59,43 @@ async function loadUsers(){
  finally{if(isCurrent())refresh.disabled=false;}
 }
 
+function adminPasswordEditor(user){
+ const panel=mEl("details","admin-password-editor"),form=mEl("form","manual-grid");
+ const password=mEl("input"),repeat=mEl("input"),status=mEl("p","manual-alert");
+ for(const input of [password,repeat]){
+  input.type="password";input.required=true;input.minLength=10;input.maxLength=200;
+  input.autocomplete="new-password";
+ }
+ password.oninput=repeat.oninput=()=>repeat.setCustomValidity("");
+ status.setAttribute("role","status");
+ const submit=mEl("button","button primary","ذخیره رمز جدید");submit.type="submit";
+ form.onsubmit=async event=>{
+  event.preventDefault();
+  if(password.value!==repeat.value){
+   repeat.setCustomValidity("تکرار رمز جدید یکسان نیست.");repeat.reportValidity();return;
+  }
+  if(!password.value.trim()){status.textContent="رمز جدید نمی‌تواند فقط فاصله باشد.";return;}
+  submit.disabled=true;status.textContent="";
+  try{
+   const response=await fetch(API_BASE+"/api/admin/users/"+user.id,{
+    method:"POST",headers:authHeaders({"Content-Type":"application/json"}),
+    body:JSON.stringify({password:password.value})
+   });
+   if(!response.ok)throw Error(apiSaveError(await response.json()));
+   form.reset();panel.open=false;showSaveFeedback("رمز عبور تغییر کرد.");
+  }catch(error){status.textContent=error.message||"تغییر رمز انجام نشد.";}
+  finally{submit.disabled=false;}
+ };
+ form.append(mLabel("رمز جدید (حداقل ۱۰ نویسه)",password),mLabel("تکرار رمز جدید",repeat),submit,status);
+ panel.append(mEl("summary",null,"تغییر رمز عبور"),form);
+ return panel;
+}
 function userAccessCard(user){
  const card=mEl("article","user-access-card");
  const header=mEl("div","section-title");
  header.append(mEl("strong",null,user.display_name+" ("+user.username+")"),
   mEl("span","hint",user.registration_pending?"در انتظار تأیید":user.active?"فعال":"غیرفعال"));
- card.append(header);
+ card.append(header,adminPasswordEditor(user));
  if(user.role==="admin"){
   card.append(mEl("p","hint","مدیر اجرا · دسترسی کامل"));
   return card;
@@ -112,7 +143,8 @@ function userAccessCard(user){
     method:"POST",headers:authHeaders({"Content-Type":"application/json"}),body:JSON.stringify(payload)
    });
    if(!response.ok)throw Error(apiSaveError(await response.json()));
-   await loadUsers();
+   await Promise.all([loadUsers(),loadReportPeople().catch(()=>{})]);
+   assignAxialSupervisor();
    showSaveFeedback(archive?"کاربر حذف شد.":user.registration_pending&&payload.active?"ثبت‌نام تأیید شد و دسترسی‌ها ذخیره شدند.":"تنظیمات حساب ذخیره شد.");
   }catch(error){notice.textContent=error.message;showSaveFeedback(error.message,true);}
   finally{for(const button of actions.querySelectorAll("button"))button.disabled=false;}
@@ -157,17 +189,18 @@ function makeXlsx(workbook){
   "_rels/.rels":'<Relationships xmlns="'+pkg+'"><Relationship Id="rId1" Type="'+rel+'/officeDocument" Target="xl/workbook.xml"/></Relationships>',
   "xl/workbook.xml":'<workbook xmlns="'+ns+'" xmlns:r="'+rel+'"><bookViews><workbookView/></bookViews><sheets>'+sheets.map(({name},i)=>'<sheet name="'+xml(name)+'" sheetId="'+(i+1)+'" r:id="rId'+(i+1)+'"/>').join("")+'</sheets></workbook>',
   "xl/_rels/workbook.xml.rels":'<Relationships xmlns="'+pkg+'">'+sheets.map((_,i)=>'<Relationship Id="rId'+(i+1)+'" Type="'+rel+'/worksheet" Target="worksheets/sheet'+(i+1)+'.xml"/>').join("")+'<Relationship Id="styles" Type="'+rel+'/styles" Target="styles.xml"/></Relationships>',
-  "xl/styles.xml":'<styleSheet xmlns="'+ns+'"><fonts count="3"><font><sz val="11"/><name val="Tahoma"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Tahoma"/></font><font><b/><sz val="11"/><color rgb="FF13372A"/><name val="Tahoma"/></font></fonts><fills count="5"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF17534B"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFEAF4F0"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFCBE5D6"/></patternFill></fill></fills><borders count="2"><border/><border>'+["left","right","top","bottom"].map(side=>'<'+side+' style="thin"><color rgb="FFD7E1DF"/></'+side+'>').join("")+'</border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="4">'+[[0,0],[1,2],[0,3],[2,4]].map(([font,fill])=>'<xf numFmtId="0" fontId="'+font+'" fillId="'+fill+'" borderId="1" xfId="0" applyAlignment="1"><alignment horizontal="right" vertical="center" readingOrder="2"/></xf>').join("")+'</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>'
+  "xl/styles.xml":'<styleSheet xmlns="'+ns+'"><fonts count="3"><font><sz val="11"/><name val="Tahoma"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Tahoma"/></font><font><b/><sz val="11"/><color rgb="FF182554"/><name val="Tahoma"/></font></fonts><fills count="5"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF172454"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFF0F3FB"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFFE4CC"/></patternFill></fill></fills><borders count="2"><border/><border>'+["left","right","top","bottom"].map(side=>'<'+side+' style="thin"><color rgb="FFDCE2F0"/></'+side+'>').join("")+'</border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="4">'+[[0,0],[1,2],[0,3],[2,4]].map(([font,fill])=>'<xf numFmtId="0" fontId="'+font+'" fillId="'+fill+'" borderId="1" xfId="0" applyAlignment="1"><alignment horizontal="right" vertical="center" readingOrder="2" wrapText="1"/></xf>').join("")+'</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>'
  };
  sheets.forEach(({rows,totals=[],summary=false},index)=>{
   const width=rows[0].length;
   const lastData=rows.length;
   const totalRow=totals.length?Array.from({length:width},(_,i)=>i===0?"جمع کل":totals.includes(i)?{formula:lastData>1?"SUM("+col(i)+"2:"+col(i)+lastData+")":"0",value:rows.slice(1).reduce((sum,r)=>sum+(typeof r[i]==="number"?r[i]:0),0)}:""):null;
   const data=totalRow?[...rows,totalRow]:rows;
-  const cols=rows[0].map((heading,i)=>{
+  const widths=rows[0].map((heading,i)=>{
    const size=rows.reduce((max,row)=>Math.max(max,String(row[i]??"").length),heading.length);
-   return '<col min="'+(i+1)+'" max="'+(i+1)+'" width="'+Math.max(14,Math.min(48,size+5))+'" customWidth="1"/>';
-  }).join("");
+   return Math.max(14,Math.min(48,size+5));
+  });
+  const cols=widths.map((width,i)=>'<col min="'+(i+1)+'" max="'+(i+1)+'" width="'+width+'" customWidth="1"/>').join("");
   const body=data.map((row,i)=>{
    const style=i===0?1:totalRow&&i===lastData?3:i%2===0?2:0;
    const cells=Array.from({length:width},(_,j)=>{
@@ -176,7 +209,9 @@ function makeXlsx(workbook){
     if(typeof value==="number"&&Number.isFinite(value))return '<c'+attr+'><v>'+value+'</v></c>';
     return '<c'+attr+' t="inlineStr"><is><t xml:space="preserve">'+xml(value)+'</t></is></c>';
    }).join("");
-   return '<row r="'+(i+1)+'" ht="'+(i===0?24:19)+'" customHeight="1">'+cells+'</row>';
+   const lines=widths.reduce((max,width,index)=>Math.max(max,...String(row[index]??"").split("\n").map(line=>Math.ceil(line.length/Math.max(1,width-4)))),1);
+   const height=Math.min(180,Math.max(i===0?24:19,lines*16+3));
+   return '<row r="'+(i+1)+'" ht="'+height+'" customHeight="1">'+cells+'</row>';
   }).join("");
   files["xl/worksheets/sheet"+(index+1)+".xml"]='<worksheet xmlns="'+ns+'"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><sheetViews><sheetView workbookViewId="0" rightToLeft="1"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>'+cols+'</cols><sheetData>'+body+'</sheetData>'+(summary?'':'<autoFilter ref="A1:'+col(width-1)+lastData+'"/>')+'<pageMargins left="0.4" right="0.4" top="0.45" bottom="0.45" header="0.2" footer="0.2"/><pageSetup paperSize="9" orientation="portrait" fitToWidth="1" fitToHeight="0"/></worksheet>';
  });
@@ -253,6 +288,7 @@ function showWorkspaceTab(tab,warehouseFilter){
   if(admin||modes.some(item=>["manual","axial","warehouse"].includes(item)))available.set("warehouse","انبار");
   if(modes.includes("technical"))available.set("technical","دفتر فنی");
   if(admin)available.set("admin","مدیر اجرا");
+  if(!LOCAL_DEMO&&API_BASE&&(admin||role==="supervisor"))available.set("contract-tasks",admin?"ارجاع و پیگیری قراردادها":"پیگیری");
   if(!LOCAL_DEMO&&API_BASE)available.set("account","حساب کاربری");
  }
  if(!available.has(tab))tab=available.keys().next().value;
@@ -278,6 +314,9 @@ function showWorkspaceTab(tab,warehouseFilter){
  let assigned=document.getElementById("assigned-panel");
  if(!assigned){assigned=mEl("section","panel");assigned.id="assigned-panel";axial.after(assigned);}
  assigned.hidden=tab!=="assigned";if(!assigned.hidden)renderAssignedReports();
+ const tasks=document.getElementById("contract-tasks-panel");
+ tasks.hidden=tab!=="contract-tasks";
+ if(tasks.hidden)tasks.replaceChildren();else renderContractTasks(tasks,admin);
  const account=document.getElementById("account-panel");if(account)account.hidden=tab!=="account";
  axial.hidden=!(axialEntry||axialReports);manual.hidden=!(manualEntry||manualReports);
  if(!manual.hidden)initManual();
@@ -301,58 +340,107 @@ function showWorkspaceTab(tab,warehouseFilter){
  if(![...roleSelect.options].some(option=>option.value==="technical_lead"))roleSelect.add(new Option(roleNames.technical_lead,"technical_lead"));
 }
 
-const portraitReportCss=`
- @page{size:A4 portrait;margin:11mm}
+const reportPreviewCss=`
  *{box-sizing:border-box}
- body{font-family:Tahoma,Arial,sans-serif;font-size:10pt;color:#182b30;direction:rtl;margin:0;padding:12px}
+ body{font-family:Tahoma,Arial,sans-serif;font-size:10pt;color:#172146;direction:rtl;margin:0;padding:12px}
  @media print{body{padding:0}}
- h1,h2,h3,h4{break-after:avoid;color:#17474a}
+ h1,h2,h3,h4{break-after:avoid;color:#182554}
  h1,h2{font-size:15pt;margin:0 0 10px}
  table{width:100%;border-collapse:collapse;table-layout:fixed;margin:8px 0}
  thead{display:table-header-group}
  th,td{border:1px solid #aebec1;padding:4px;text-align:right;font-size:8.5pt;overflow-wrap:anywhere;vertical-align:top}
- th{background:#e8f1f0}
- tr,.print-record,.sum{break-inside:avoid}
- .meta,.stock,.print-record{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;margin:8px 0}
- .meta div,.stock div,.sum,.print-record{border:1px solid #aebec1;padding:5px;overflow-wrap:anywhere}
- .print-record>div{min-width:0;padding:2px 4px}
- .print-record strong{display:block;color:#36585c;font-size:8pt}
+ th{background:#e9edf8;color:#182554}
+ .preview-table-scroll{overflow-x:auto;margin:8px 0}
+ .preview-table-scroll table{min-width:max(100%,var(--table-min-width));table-layout:auto;margin:0}
+ .preview-table-scroll td:nth-child(2){min-width:9rem}
+ .portrait{max-width:210mm;margin-inline:auto}
+ @media print {
+  .preview-table-scroll{overflow:visible}
+  .preview-table-scroll table{min-width:0;width:100%;table-layout:fixed}
+  .preview-table-scroll th,.preview-table-scroll td{font-size:7.5pt;padding:2px;min-width:0;word-break:normal;overflow-wrap:anywhere}
+  .portrait .preview-table-scroll th,.portrait .preview-table-scroll td{font-size:6.5pt}
+  .operation-wide th:first-child{width:4%}
+  .operation-wide th:nth-child(2){width:14%}
+ }
+ tr,.sum{break-inside:avoid}
+ .meta,.stock{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;margin:8px 0}
+ .meta div,.stock div,.sum{border:1px solid #aebec1;padding:5px;overflow-wrap:anywhere}
  .sum{font-weight:bold;margin:7px 0}
 `;
-function showPortraitReport(content,autoPrint=false){
+function reportTableRows(table){
+ return table.dataset.excelRows?JSON.parse(table.dataset.excelRows):
+  Array.from(table.rows,row=>Array.from(row.cells,cell=>cell.textContent));
+}
+function showReportPreview(content){
  const overlay=mEl("div","print-overlay"),toolbar=mEl("div","print-toolbar");
- const frame=mEl("iframe","print-frame");frame.title="پیش‌نمایش چاپ A4 عمودی";
- const print=mButton("چاپ / ذخیره PDF",()=>{
-  try{frame.contentWindow.focus();frame.contentWindow.print();}
-  catch{alert("چاپ در این دستگاه در دسترس نیست.");}
+ const frame=mEl("iframe","print-frame");
+ const title=mEl("strong"),orientation=mEl("div","print-orientation");
+ orientation.setAttribute("role","group");orientation.setAttribute("aria-label","جهت گزارش");
+ let direction="landscape",printing=false;
+ const print=mButton("چاپ افقی / ذخیره PDF",async()=>{
+  if(printing||print.disabled)return;
+  printing=true;print.disabled=true;
+  const mode=direction;
+  try{
+   if(window.Capacitor?.isNativePlatform?.()&&window.Capacitor.getPlatform?.()==="android"){
+    const printer=window.Capacitor.Plugins?.ReportPrint;
+    if(!printer?.printReport)throw Error("برای چاپ با انتخاب جهت، نسخهٔ جدید APK را نصب کنید.");
+    await printer.printReport({html:frame.srcdoc,orientation:mode});
+   }else{
+    frame.contentWindow.focus();
+    frame.contentWindow.print();
+   }
+  }catch(error){showSaveFeedback(error.message||"چاپ در این دستگاه در دسترس نیست.",true);}
+  finally{printing=false;print.disabled=false;}
  });
- toolbar.append(mEl("strong",null,"پیش‌نمایش A4 عمودی"),print,mButton("بستن",()=>overlay.remove()));
+ const buttons=[["landscape","افقی"],["portrait","عمودی"]].map(([value,label])=>{
+  const button=mButton(label,()=>{if(!printing)render(value);});
+  return {value,label,button};
+ });
+ orientation.append(...buttons.map(item=>item.button));
+ toolbar.append(title,orientation,print,mButton("بستن",()=>overlay.remove()));
  const clone=content.cloneNode(true);clone.hidden=false;clone.removeAttribute("hidden");
  clone.querySelectorAll("button,a").forEach(element=>element.remove());
  for(const table of clone.querySelectorAll("table")){
-  const headings=Array.from(table.tHead?.rows[0]?.cells||[],cell=>cell.textContent);
-  if(headings.length<=8||!table.tBodies.length)continue;
-  const records=mEl("section");
-  for(const body of table.tBodies)for(const row of body.rows){
-   const record=mEl("div","print-record");
-   for(const [index,cell] of Array.from(row.cells).entries()){
-    const field=mEl("div");
-    field.append(mEl("strong",null,headings[index]||cell.dataset.label||""),document.createTextNode(cell.textContent));
-    record.append(field);
-   }
-   records.append(record);
-  }
-  if(records.childElementCount)table.replaceWith(records);
+  const rows=reportTableRows(table);
+  const headings=rows[0]||[];
+  if(headings.length<=7)continue;
+  const scroll=mEl("div","preview-table-scroll");
+  scroll.tabIndex=0;
+  scroll.setAttribute("role","region");
+  scroll.setAttribute("aria-label",table.dataset.sheetName||"جدول قابل پیمایش");
+  scroll.style.setProperty("--table-min-width",Math.max(800,headings.length*77)+"px");
+  if(headings[0]==="ردیف"&&headings[1]==="آدرس")scroll.classList.add("operation-wide");
+  table.replaceWith(scroll);
+  scroll.append(table);
  }
- if(autoPrint)frame.addEventListener("load",()=>setTimeout(()=>{if(overlay.isConnected)print.click();},300),{once:true});
- frame.srcdoc='<!doctype html><html dir="rtl" lang="fa"><head><meta charset="utf-8"><title>گزارش خط‌کشی</title><style>'+portraitReportCss+'</style></head><body>'+clone.outerHTML+'</body></html>';
+ let generation=0;
+ function render(mode){
+  direction=mode;
+  const turn=++generation;
+  for(const item of buttons){
+   item.button.setAttribute("aria-pressed",String(item.value===mode));
+   if(item.value===mode){
+    title.textContent="پیش‌نمایش A4 "+item.label;
+    print.textContent="چاپ "+item.label+" / ذخیره PDF";
+   }
+  }
+  frame.title=title.textContent;
+  print.disabled=true;
+  frame.onload=()=>{
+   if(turn!==generation)return;
+   print.disabled=false;
+  };
+  frame.srcdoc='<!doctype html><html dir="rtl" lang="fa"><head><meta charset="utf-8"><title>گزارش خط‌کشی</title><style>@page{size:A4 '+mode+';margin:11mm}'+reportPreviewCss+'</style></head><body class="'+mode+'">'+clone.outerHTML+'</body></html>';
+ }
  overlay.append(toolbar,frame);document.body.append(overlay);
+ render("landscape");
 }
-function previewManualReport(card,autoPrint=false){
+function previewManualReport(card){
  const report=mEl("section");
  report.append(mEl("h2",null,"گزارش عملیات خط‌کشی"),card.cloneNode(true));
  report.lastElementChild.hidden=false;
- showPortraitReport(report,autoPrint);
+ showReportPreview(report);
 }
 async function shareManualText(card){const clone=card.cloneNode(true);clone.querySelectorAll("button,a").forEach(e=>e.remove());const text=clone.innerText||clone.textContent;try{if(window.Capacitor?.isNativePlatform?.()&&window.Capacitor.Plugins?.Share)await window.Capacitor.Plugins.Share.share({title:"گزارش خط‌کشی",text});else if(navigator.share)await navigator.share({title:"گزارش خط‌کشی",text});else if(navigator.clipboard)await navigator.clipboard.writeText(text);else alert("اشتراک در این دستگاه در دسترس نیست.");}catch(e){alert(e.message||"اشتراک انجام نشد.");}}
 
@@ -396,12 +484,13 @@ function recalculateOperationReport(kind,report){
    if(operation.hatch){
     const h=operation.hatch;
     try{
-     if(h.paints.some(p=>!p.color))throw Error("قلم رنگ هاشور را مشخص کنید.");
-     const m=hatchMeasure(h.length,h.widths,h.strips);
+     const paints=h.strips_only?h.paints.filter(p=>p.kind==="دوجزیی"):h.paints;
+     if(paints.some(p=>!p.color))throw Error("قلم رنگ هاشور را مشخص کنید.");
+     const m=hatchMeasure(h.length,h.widths,h.strips,operation.pattern==="سرجزیره",h.strips_only===true);
      operation.details=[
       {component:"هاشور سرد",unit:"متر مربع",length_m:m.coldLength,width_m:m.width,area_m2:m.coldArea,glass_beads:!!h.cold_glass,lacquer:false,kind:"سرد"},
       {component:"هاشور دوجزیی",unit:"متر طول",length_m:m.dualLength,width_m:.5,area_m2:m.dualArea,glass_beads:!!h.dual_glass,lacquer:!!h.dual_lacquer,kind:"دوجزیی"}
-     ].filter(row=>row.area_m2>0).map(({kind,...row})=>({...row,count:1,factor:1,total_m:row.length_m,color:h.paints.filter(p=>p.kind===kind).map(p=>p.color).join("، ")}));
+     ].filter(row=>row.area_m2>0).map(({kind,...row})=>({...row,count:1,factor:1,total_m:row.length_m,color:paints.filter(p=>p.kind===kind).map(p=>p.color).join("، ")}));
     }catch(error){throw Error("ردیف "+fa(index+1)+"، "+error.message);}
    }else for(const row of operation.details){
     row.total_m=row.unit==="عدد"?0:mRound(row.length_m*row.count);
@@ -453,7 +542,11 @@ function validateOperationReport(kind,report,{legacy=false}={}){
    if(!legacy&&!present(row.material))missing.push("قلم رنگ از انبار");
    if(!positive(row.length_m))missing.push("طول هر خط");
    if(!whole(row.line_count)||row.line_count>10000)missing.push("تعداد خط");
-   if(![15,20].includes(row.width_cm))missing.push("عرض ۱۵ یا ۲۰ سانتی‌متر");
+   if(isTransverseExtrusion(row)){
+    if(!whole(row.width_cm)||row.width_cm>100000)missing.push("عرض هر اجرا");
+    if(row.marking_type!=="منقطع")missing.push("نوع خط منقطع برای اکستروژن عرضی");
+    if(!row.material?.includes("اسکرید"))missing.push("قلم رنگ گرم اسکرید");
+   }else if(![15,20].includes(row.width_cm))missing.push("عرض ۱۵ یا ۲۰ سانتی‌متر");
    if(row.marking_type!=="ممتد"&&(!positive(row.filled_parts)||!nonnegative(row.empty_parts)))missing.push("قسمت پر مثبت و قسمت خالی معتبر");
    if([["start_lat",90],["end_lat",90],["start_lon",180],["end_lon",180]].some(([key,max])=>row[key]!=null&&Math.abs(row[key])>max))missing.push("مختصات جغرافیایی");
   }

@@ -14,7 +14,7 @@ from typing import Generator, Literal
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Response
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from sqlalchemy import Date, DateTime, Float, ForeignKey, Integer, JSON, Numeric, String, create_engine, func, select, inspect, text, update
+from sqlalchemy import Date, DateTime, Float, ForeignKey, Integer, JSON, Numeric, String, create_engine, delete, func, select, inspect, text, update
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError
@@ -139,6 +139,14 @@ class ManualPaintRate(Base):
     rate: Mapped[Decimal | None] = mapped_column(Numeric(18, 2), nullable=True)
 
 
+class ManualWageSupplements(Base):
+    __tablename__ = "manual_wage_supplements"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    lacquer_area: Mapped[float] = mapped_column(Float)
+    lacquer_count: Mapped[float] = mapped_column(Float)
+    glass: Mapped[float] = mapped_column(Float)
+
+
 class ManualLayout(Base):
     __tablename__ = "manual_layouts"
     pattern: Mapped[str] = mapped_column(String(120), primary_key=True)
@@ -207,6 +215,22 @@ class WarehouseBalance(Base):
     project_code: Mapped[str] = mapped_column(String(120), primary_key=True)
     material: Mapped[str] = mapped_column(ForeignKey("warehouse_materials.name"), primary_key=True)
     quantity: Mapped[Decimal] = mapped_column(Numeric(18, 6), default=0)
+
+
+class ContractTask(Base):
+    __tablename__ = "contract_tasks"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    assignee_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    contract_number: Mapped[str] = mapped_column(String(120))
+    region: Mapped[str] = mapped_column(String(120))
+    kind: Mapped[str] = mapped_column(String(30))
+    statement_number: Mapped[int | None]
+    final_statement: Mapped[bool]
+    description: Mapped[str] = mapped_column(String(2000))
+    status: Mapped[str] = mapped_column(String(20), default="open")
+    revision: Mapped[int] = mapped_column(default=0)
+    history: Mapped[list] = mapped_column(JSON, default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 
 Base.metadata.create_all(bind=engine)
@@ -333,7 +357,7 @@ class ItemInput(BaseModel):
     address: str = Field(min_length=1, max_length=300)
     marking_type: str = Field(min_length=1, max_length=120)
     pay_method: str = Field(default="", max_length=120)
-    width_cm: int = Field(default=15, ge=15, le=20)
+    width_cm: int = Field(default=15, ge=1, le=100000)
     color: str = Field(default="سفید", pattern="^(سفید|زرد)$")
     start_lat: float | None = Field(default=None, ge=-90, le=90)
     start_lon: float | None = Field(default=None, ge=-180, le=180)
@@ -345,6 +369,15 @@ class ItemInput(BaseModel):
     empty_parts: float = Field(default=0, ge=0)
     white_rate_per_meter: float = Field(default=0, ge=0)
     yellow_rate_per_meter: float = Field(default=0, ge=0)
+
+    @model_validator(mode="after")
+    def validate_marking_width(self):
+        if self.pay_method == "اکستروژن عرضی":
+            if self.marking_type != "منقطع" or self.filled_parts <= 0 or "اسکرید" not in self.material:
+                raise ValueError("اکستروژن عرضی به نوع منقطع، طول پر مثبت و رنگ گرم اسکرید نیاز دارد")
+        elif self.width_cm not in (15, 20):
+            raise ValueError("عرض خط باید ۱۵ یا ۲۰ سانتی‌متر باشد")
+        return self
 
 class ReportInput(BaseModel):
     client_id: str | None = Field(default=None, max_length=80)
@@ -691,9 +724,95 @@ def change_own_password(payload: OwnPasswordUpdate, user: User = Depends(get_cur
 @app.get("/api/auth/report-people")
 def report_people(_: User = Depends(get_current_user), db: Session = Depends(get_db)):
     rows = db.execute(select(User.id, User.display_name, User.role).where(
-        User.active.is_(True), User.role.in_(("supervisor", "manager", "technical", "technical_lead", "admin"))
+        User.active.is_(True), User.archived_at.is_(None), User.registration_pending.is_(False),
+        User.role.in_(("supervisor", "manager", "technical", "technical_lead", "admin"))
     ).order_by(User.display_name, User.id)).all()
     return [{"id": row.id, "name": row.display_name, "role": row.role} for row in rows]
+
+
+class ContractTaskInput(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    assignee_id: int = Field(gt=0)
+    contract_number: str = Field(min_length=1, max_length=120)
+    region: str = Field(min_length=1, max_length=120)
+    kind: Literal["minutes", "work_order", "provisional", "statement", "satisfaction", "guarantee", "other"]
+    statement_number: int | None = Field(default=None, ge=1, le=999999)
+    final_statement: bool = False
+    description: str = Field(min_length=1, max_length=2000)
+
+    @model_validator(mode="after")
+    def validate_statement(self):
+        if self.kind == "statement":
+            if self.final_statement == (self.statement_number is not None):
+                raise ValueError("شماره صورت‌وضعیت یا گزینه قطعی را مشخص کنید")
+        elif self.statement_number is not None or self.final_statement:
+            raise ValueError("شماره فقط برای فعالیت صورت‌وضعیت قابل ثبت است")
+        return self
+
+
+class ContractTaskUpdate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    action: Literal["progress", "submit", "return", "close"]
+    revision: int = Field(ge=0)
+    note: str = Field(min_length=1, max_length=2000)
+
+
+@app.get("/api/contract-tasks")
+def list_contract_tasks(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    query = select(ContractTask, User.display_name.label("assignee_name")).join(User, User.id == ContractTask.assignee_id)
+    if user.role == "supervisor":
+        query = query.where(ContractTask.assignee_id == user.id)
+    elif user.role != "admin":
+        raise HTTPException(403, "دسترسی به پیگیری قراردادها مجاز نیست")
+    return [
+        {"id": task.id, "assignee_name": name, "contract_number": task.contract_number,
+         "region": task.region, "kind": task.kind, "statement_number": task.statement_number,
+         "final_statement": task.final_statement, "description": task.description,
+         "status": task.status, "revision": task.revision, "history": task.history,
+         "created_at": task.created_at.isoformat() + "Z"}
+        for task, name in db.execute(query.order_by(ContractTask.id.desc()))
+    ]
+
+
+@app.post("/api/contract-tasks", status_code=201)
+def create_contract_task(payload: ContractTaskInput, _: User = Depends(require_admin), db: Session = Depends(get_db)):
+    assignee = db.get(User, payload.assignee_id)
+    if not assignee or assignee.role != "supervisor" or not assignee.active or assignee.archived_at or assignee.registration_pending:
+        raise HTTPException(422, "یک ناظر فعال انتخاب کنید")
+    task = ContractTask(**payload.model_dump())
+    db.add(task)
+    db.commit()
+    return {"id": task.id}
+
+
+@app.post("/api/contract-tasks/{task_id}/updates", status_code=204)
+def update_contract_task(task_id: int, payload: ContractTaskUpdate,
+                         user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    transitions = {
+        ("supervisor", "open", "progress"): "open",
+        ("supervisor", "open", "submit"): "review",
+        ("admin", "review", "return"): "open",
+        ("admin", "review", "close"): "closed",
+    }
+    if user.role not in ("admin", "supervisor"):
+        raise HTTPException(403, "دسترسی به پیگیری قراردادها مجاز نیست")
+    query = select(ContractTask).where(ContractTask.id == task_id)
+    if user.role == "supervisor":
+        query = query.where(ContractTask.assignee_id == user.id)
+    task = db.scalar(query)
+    if task is None:
+        raise HTTPException(404, "فعالیت پیدا نشد")
+    status = transitions.get((user.role, task.status, payload.action))
+    if status is None or task.revision != payload.revision:
+        raise HTTPException(409, "این عملیات در وضعیت فعلی مجاز نیست یا فعالیت تغییر کرده است. فهرست را تازه‌سازی کنید.")
+    entry = {"action": payload.action, "note": payload.note, "author": user.display_name,
+             "at": datetime.utcnow().isoformat() + "Z"}
+    changed = db.execute(update(ContractTask)
+                         .where(ContractTask.id == task.id, ContractTask.revision == payload.revision)
+                         .values(status=status, revision=task.revision + 1, history=[*task.history, entry]))
+    if changed.rowcount != 1:
+        raise HTTPException(409, "فعالیت هم‌زمان تغییر کرده است. فهرست را تازه‌سازی کنید.")
+    db.commit()
 
 
 @app.get("/api/admin/operators", response_model=list[UserOutput])
@@ -929,6 +1048,34 @@ def remove_manual_paint_rate(payload: ManualPaintRateKey, _: User = Depends(requ
     return {**payload.model_dump(), "rate": None}
 
 
+class ManualWageSupplementsInput(BaseModel):
+    lacquer_area: float = Field(ge=0, le=100)
+    lacquer_count: float = Field(ge=0, le=100)
+    glass: float = Field(ge=0, le=100)
+
+
+@app.get("/api/warehouse/manual-wage-supplements")
+def get_manual_wage_supplements(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    require_permission(user, "view_wages", "technical")
+    row = db.get(ManualWageSupplements, 1)
+    if row is None:
+        return {"lacquer_area": 25, "lacquer_count": 10, "glass": 10}
+    return {"lacquer_area": row.lacquer_area, "lacquer_count": row.lacquer_count, "glass": row.glass}
+
+
+@app.post("/api/warehouse/manual-wage-supplements")
+def set_manual_wage_supplements(
+    payload: ManualWageSupplementsInput, _: User = Depends(require_admin), db: Session = Depends(get_db)
+):
+    values = payload.model_dump()
+    insert = sqlite_insert if db.bind.dialect.name == "sqlite" else postgres_insert
+    db.execute(insert(ManualWageSupplements).values(id=1, **values).on_conflict_do_update(
+        index_elements=["id"], set_=values
+    ))
+    db.commit()
+    return values
+
+
 class ManualLayoutInput(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
     pattern: str = Field(min_length=1, max_length=120)
@@ -954,6 +1101,27 @@ def create_manual_layout(payload: ManualLayoutInput, _: User = Depends(require_a
     db.commit()
     row = db.get(ManualLayout, (payload.pattern, payload.subpattern))
     return {"pattern": row.pattern, "subpattern": row.subpattern, "unit": row.unit}
+
+
+@app.post("/api/warehouse/manual-layouts/remove")
+def remove_manual_layout(payload: ManualLayoutInput, _: User = Depends(require_admin), db: Session = Depends(get_db)):
+    query = delete(ManualLayout).where(ManualLayout.pattern == payload.pattern)
+    if payload.subpattern:
+        query = query.where(ManualLayout.subpattern == payload.subpattern)
+    db.execute(query)
+    db.commit()
+    return {"ok": True}
+
+
+@app.post("/api/warehouse/operation-wage-rates/remove")
+def remove_operation_wage_rate(payload: OperationWageRateInput, _: User = Depends(require_admin), db: Session = Depends(get_db)):
+    db.execute(delete(OperationWageRate).where(
+        OperationWageRate.workspace == payload.workspace,
+        OperationWageRate.operation == payload.operation,
+        OperationWageRate.subpattern == payload.subpattern,
+    ))
+    db.commit()
+    return {"ok": True}
 
 
 def region_project(db: Session, region: str | None, fallback: str = "") -> str:
@@ -999,12 +1167,53 @@ def update_material_measures(payload: MaterialMeasuresUpdate, user: User = Depen
 @app.post("/api/warehouse/materials/packages", response_model=MaterialInput)
 def set_material_packages(payload: MaterialPackagesUpdate, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     require_permission(user, "manage_materials", "warehouse")
-    item = db.get(WarehouseMaterial, payload.name)
+    item = db.get(WarehouseMaterial, payload.name, with_for_update=True)
     if item is None:
         raise HTTPException(404, "قلم پیدا نشد")
-    item.packages = package_definitions(payload.packages)
+    packages = package_definitions(payload.packages)
+    package_keys = {(row["name"], Decimal(str(row["unit_weight_kg"]))) for row in packages}
+    previous_keys = {(row["name"], Decimal(str(row["unit_weight_kg"]))) for row in (item.packages or [])}
+    if user.role != "admin" and previous_keys - package_keys:
+        raise HTTPException(403, "حذف بسته‌بندی فقط در دسترس مدیر است")
+    item.packages = packages
     db.commit()
     return item
+
+
+class MaterialRemoval(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+
+
+@app.post("/api/warehouse/materials/remove")
+def remove_material(payload: MaterialRemoval, _: User = Depends(require_admin), db: Session = Depends(get_db)):
+    item = db.get(WarehouseMaterial, payload.name, with_for_update=True)
+    if item is None:
+        raise HTTPException(404, "قلم پیدا نشد")
+    ledger = db.scalar(select(WarehouseMovement.id).where(WarehouseMovement.material == item.name).limit(1))
+    balances = db.scalar(select(WarehouseBalance.material).where(WarehouseBalance.material == item.name).limit(1))
+    if ledger is not None or balances is not None:
+        raise HTTPException(409, "این قلم سابقه گردش یا موجودی دارد")
+    db.delete(item)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "این قلم در گردش انبار استفاده شده است") from None
+    return {"ok": True}
+
+
+@app.post("/api/warehouse/receipts/{receipt_id}/remove")
+def remove_pending_receipt(receipt_id: int, _: User = Depends(require_admin), db: Session = Depends(get_db)):
+    deleted = db.scalar(delete(WarehouseMovement).where(
+        WarehouseMovement.id == receipt_id,
+        WarehouseMovement.work_report_id.is_(None),
+        ((WarehouseMovement.kind == "received") & (WarehouseMovement.status == "pending"))
+        | ((WarehouseMovement.kind == "returned") & (WarehouseMovement.status == "return_pending")),
+    ).returning(WarehouseMovement.id))
+    if deleted is None:
+        raise HTTPException(409, "فقط رسید مستقل در انتظار تأیید قابل حذف است")
+    db.commit()
+    return {"ok": True}
 
 
 @app.get("/api/warehouse/movements", response_model=list[MovementOutput])
@@ -1014,6 +1223,7 @@ def warehouse_movements(
     project_code: str = Query(default="", max_length=120),
     region: str = Query(default="", max_length=120),
     before_id: int | None = Query(default=None, gt=0),
+    issued_on: date | None = None,
     kind: Literal["received", "consumed", "returned"] | None = None,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -1031,6 +1241,10 @@ def warehouse_movements(
         query = query.where(WarehouseMovement.kind == "received", WarehouseMovement.actor_id == user.id)
     elif kind:
         query = query.where(WarehouseMovement.kind == kind)
+    if issued_on:
+        day_start = datetime.combine(issued_on, datetime.min.time()) - timedelta(hours=3, minutes=30)
+        query = query.where(WarehouseMovement.created_at >= day_start,
+                            WarehouseMovement.created_at < day_start + timedelta(days=1))
     if before_id:
         query = query.where(WarehouseMovement.id < before_id)
     return db.scalars(query.order_by(WarehouseMovement.id.desc()).limit(200)).all()
@@ -1404,13 +1618,21 @@ def validate_work_report(kind: str, report: dict) -> None:
                 problems.append("الگو")
             hatch = row.get("hatch")
             if hatch is not None:
+                triangle = row.get("pattern") == "سرجزیره"
                 widths = hatch.get("widths") if isinstance(hatch, dict) else None
                 strips = hatch.get("strips") if isinstance(hatch, dict) else None
-                if (not isinstance(widths, list) or not widths or not isinstance(strips, list)
+                strips_only = isinstance(hatch, dict) and hatch.get("strips_only") is True
+                if strips_only:
+                    if (not triangle or not isinstance(strips, list) or not strips
+                        or any(not valid_number(value, 0.000001) for value in strips)
+                        or any(not isinstance(item, dict) or item.get("component") != "هاشور دوجزیی"
+                               for item in (row.get("details") or []))):
+                        problems.append("طول نوارهای دوجزیی سرجزیره")
+                elif (not isinstance(widths, list) or not widths or not isinstance(strips, list)
                     or not valid_number(hatch.get("length"), 0.000001)
                     or any(not valid_number(value, 0.000001) for value in widths + strips)
-                    or len(strips) * .5 > hatch["length"]
-                    or hatch["length"] * sum(widths) / len(widths) < sum(strips) * .5):
+                    or (len(widths) != 1 if triangle else len(strips) * .5 > hatch["length"])
+                    or hatch["length"] * sum(widths) / len(widths) * (.5 if triangle else 1) < sum(strips) * .5):
                     problems.append("ابعاد هاشور")
             details = row.get("details")
             if not isinstance(details, list) or not details:
@@ -1436,7 +1658,12 @@ def validate_work_report(kind: str, report: dict) -> None:
                 problems.append("قلم مصرفی")
             if row.get("marking_type") not in ("ممتد", "منقطع", "کرکره‌ای"):
                 problems.append("نوع خط")
-            if row.get("color") not in ("سفید", "زرد") or row.get("width_cm") not in (15, 20):
+            transverse = row.get("pay_method") == "اکستروژن عرضی"
+            width = row.get("width_cm")
+            if transverse and (not valid_number(width, 1, integer=True) or width > 100000
+                               or row.get("marking_type") != "منقطع" or "اسکرید" not in str(row.get("material", ""))):
+                problems.append("عرض اجرایی، نوع منقطع یا قلم رنگ گرم اسکرید")
+            if row.get("color") not in ("سفید", "زرد") or (not transverse and width not in (15, 20)):
                 problems.append("رنگ و عرض خط")
             if not valid_number(row.get("length_m"), 0.000001) or not valid_number(row.get("line_count"), 1, integer=True) or row["line_count"] > 10000:
                 problems.append("طول یا تعداد خط")
@@ -1456,11 +1683,17 @@ def update_operation_totals(kind: str, report: dict) -> None:
                 if row["unit"] == "عدد":
                     row["total_m"] = 0
                     row["area_m2"] = round(row["count"] * (row.get("unit_area_m2") or 0), 6)
+                elif (operation.get("pattern") == "سرجزیره" and operation.get("hatch")
+                      and row["component"] == "هاشور دوجزیی"):
+                    length = sum(operation["hatch"]["strips"])
+                    row.update(length_m=round(length, 6), total_m=round(length, 6), width_m=.5,
+                               count=1, factor=1, area_m2=round(length * .5, 6))
                 elif operation.get("hatch") and row["component"] == "هاشور سرد":
                     # The net cold area excludes the dual-component strips.
                     hatch = operation["hatch"]
                     row["total_m"] = row["length_m"]
-                    row["area_m2"] = round(hatch["length"] * sum(hatch["widths"]) / len(hatch["widths"]) - sum(hatch["strips"]) * .5, 6)
+                    factor = .5 if operation.get("pattern") == "سرجزیره" else 1
+                    row["area_m2"] = round(hatch["length"] * sum(hatch["widths"]) / len(hatch["widths"]) * factor - sum(hatch["strips"]) * .5, 6)
                 else:
                     row["total_m"] = round(row["length_m"] * row["count"], 6)
                     row["area_m2"] = round(row["total_m"] * row["width_m"] * row["factor"], 6)
@@ -1473,6 +1706,8 @@ def update_operation_totals(kind: str, report: dict) -> None:
             ratio = calculate_marking_ratio(filled, empty)
             item.update(filled_parts=filled, empty_parts=empty, total_length_m=total,
                         fill_ratio=ratio, effective_length_m=total * ratio)
+            if item.get("pay_method") == "اکستروژن عرضی":
+                item["effective_area_m2"] = round(total * ratio * item["width_cm"] / 100, 6)
 
 
 class TechnicalReportEdit(BaseModel):
@@ -1852,6 +2087,8 @@ def update_account(user_id: int, payload: AccountUpdate, admin: User = Depends(r
         raise HTTPException(status_code=400, detail="حساب مدیر قابل غیرفعال‌سازی یا تنزل نیست")
     if account.archived_at is not None:
         raise HTTPException(409, "این حساب حذف شده است")
+    if payload.password is not None and not payload.password.strip():
+        raise HTTPException(422, "رمز جدید نمی‌تواند فقط فاصله باشد")
     next_role = payload.role or account.role
     if "workspace_access" in payload.model_fields_set and next_role != "admin":
         if payload.workspace_access is not None and not set(payload.workspace_access).issubset(ROLE_WORKSPACES[next_role]):
