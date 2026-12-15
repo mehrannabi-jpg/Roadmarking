@@ -16,7 +16,8 @@ function accountWorkspaces(user){
 }
 function mountWorkspaceChoice(){
  const choice=document.getElementById("crew-mode"),selected=choice.value;
- choice.replaceChildren(...Object.entries(workspaceNames).map(([key,title])=>new Option(title,key)));
+ choice.replaceChildren(...Object.entries(workspaceNames).map(([key,title])=>
+  new Option(key==="axial"?"ناظر اجرا":title,key)));
  choice.value=selected||"axial";
 }
 let usersLoadSequence=0;
