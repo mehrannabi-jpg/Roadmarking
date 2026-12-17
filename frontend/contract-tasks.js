@@ -11,7 +11,7 @@ const contractTaskActions = {
   progress: "ثبت پیگیری",
   submit: "ارسال نتیجه به مدیر",
   return: "برگشت به ناظر",
-  close: "بستن فعالیت",
+  close: "تأیید، بستن و بایگانی",
   edit: "ویرایش فعالیت"
 };
 const contractTaskStatuses = {open: "در حال پیگیری", review: "منتظر بررسی مدیر", closed: "بسته‌شده"};
@@ -54,13 +54,37 @@ function contractTaskForm(people, task) {
   people.filter(person => person.role === "supervisor")
     .forEach(person => assignee.add(new Option(person.name, person.id)));
   Object.entries(contractTaskKinds).forEach(([value, name]) => kind.add(new Option(name, value)));
-  if (!task) {
-    const regions = mEl("datalist");
-    regions.id = "contract-task-regions";
-    Object.keys(centralRegionProjects).forEach(region => regions.append(new Option(region, region)));
-    form.elements.region.setAttribute("list", regions.id);
-    form.append(regions);
+  const regions = mEl("datalist");
+  regions.id = "contract-regions-" + (task?.id || "new");
+  activeRegions().forEach(region => regions.append(new Option(region, region)));
+  form.elements.region.setAttribute("list", regions.id);
+  form.elements.region.onchange = () => {
+    const number = contractNumber({region:form.elements.region.value});
+    if (number || form.elements.contract_number.value === form.dataset.autoContract) form.elements.contract_number.value = number;
+    form.dataset.autoContract = number;
+  };
+  form.append(regions);
+  const day = mEl("input"), hour = mEl("input");
+  day.placeholder = "اختیاری، سال/ماه/روز";
+  hour.type = "time";
+  hour.value = "23:59";
+  if (task?.due_at) {
+    const local = new Date(Date.parse(task.due_at) + 210*60000).toISOString();
+    day.value = isoToJalali(local.slice(0,10));
+    hour.value = local.slice(11,16);
   }
+  form.querySelector(".grid").append(mLabel("مهلت پاسخ (شمسی)",attachManualCalendar(day)),mLabel("ساعت تهران",hour));
+  day.oninput = () => day.setCustomValidity("");
+  form.getDeadline = () => {
+    if (!day.value.trim()) return null;
+    try {
+      return new Date(jalaliToISO(day.value)+"T"+(hour.value||"23:59")+":00+03:30").toISOString();
+    } catch (e) {
+      day.setCustomValidity(e.message);
+      day.reportValidity();
+      return undefined;
+    }
+  };
   const updateStatementFields = () => {
     stage.closest("label").hidden = kind.value !== "statement";
     number.required = kind.value === "statement" && stage.value === "numbered";
@@ -76,7 +100,7 @@ function contractTaskForm(people, task) {
     kind.value = task.kind;
     stage.value = task.final_statement ? "final" : "numbered";
     number.value = task.statement_number ?? "";
-    form.querySelector("button").textContent = "ذخیره ویرایش";
+    form.querySelector("button[type=submit]").textContent = "ذخیره ویرایش";
   }
   updateStatementFields();
   return form;
@@ -84,6 +108,7 @@ function contractTaskForm(people, task) {
 
 function contractTaskPayload(form) {
   const {statement_stage: stage, statement_number: number, ...payload} = Object.fromEntries(new FormData(form));
+  payload.due_at = form.getDeadline();
   payload.assignee_id = Number(form.elements.assignee_id.value);
   payload.final_statement = payload.kind === "statement" && stage === "final";
   payload.statement_number = payload.kind === "statement" && !payload.final_statement ? Number(number) : null;
@@ -97,6 +122,10 @@ function contractTaskCard(task, admin, save) {
   card.dataset.taskId = task.id;
   card.dataset.revision = task.revision;
   card.append(mEl("summary", "", [title, task.contract_number, task.region, contractTaskStatuses[task.status]].join(" | ")));
+  if (task.due_at) {
+    const label = new Date(task.due_at).toLocaleString("fa-IR",{timeZone:"Asia/Tehran",dateStyle:"short",timeStyle:"short"});
+    card.firstElementChild.append(mEl("span","deadline","مهلت "+label));
+  }
   if (admin) card.append(mEl("p", "", "ناظر مسئول " + task.assignee_name));
   const description = mEl("p", "", task.description);
   description.style.whiteSpace = "pre-wrap";
@@ -128,14 +157,16 @@ function contractTaskCard(task, admin, save) {
     const button = mEl("button", "button " + (action === "progress" || action === "return" ? "secondary" : "primary"), contractTaskActions[action]);
     button.type = "submit";
     button.value = action;
+    if(action==="close")button.formNoValidate=true;
     form.append(button);
   }
   form.onsubmit = event => {
     event.preventDefault();
+    if (event.submitter?.value === "close" && !confirm("نتیجه تأیید و فعالیت در همین قرارداد بایگانی شود؟")) return;
     save(form, "/" + task.id + "/updates", {
       action: event.submitter?.value || actions[0],
       revision: task.revision,
-      note: form.elements.note.value
+      note: form.elements.note.value.trim() || (event.submitter?.value==="close"?"نتیجه تأیید شد.":"")
     }, task.id);
   };
   card.append(form);
@@ -157,6 +188,7 @@ async function renderContractTasks(panel, admin) {
     if (view.isConnected && version === listVersion) showTasks(items, openedTask);
   }
   async function save(form, path, payload, taskId, method = "POST") {
+    if (payload.assignee_id && payload.due_at === undefined) return;
     const buttons = [...form.querySelectorAll("button")];
     buttons.forEach(button => { button.disabled = true; });
     const feedback = mEl("p", "hint", "در حال ثبت…");
@@ -202,8 +234,17 @@ async function renderContractTasks(panel, admin) {
     const empty = mEl("p", "hint", "هنوز فعالیتی برای قراردادها ثبت نشده است.");
     const tree = mEl("section", "contract-task-tree");
     const groups = new Map();
-    view.append(empty, tree);
+    const search=mEl("input");
+    search.type="search";
+    search.placeholder="جست‌وجو در قرارداد، منطقه، فعالیت و بایگانی";
+    function filterTree(){
+      const query=search.value.trim();
+      for(const group of groups.values())group.hidden=!!query&&!group.textContent.includes(query);
+    }
+    search.oninput=filterTree;
+    view.append(search,empty, tree);
     showTasks = (items, openedTask) => {
+      displayDeadlines(items);
       const byContract = new Map();
       for (const task of items) {
         if (!byContract.has(task.contract_number)) byContract.set(task.contract_number, []);
@@ -220,8 +261,22 @@ async function renderContractTasks(panel, admin) {
           groups.set(number, group);
           tree.append(group);
         }
-        let previous = null;
         const children = group.lastElementChild;
+        let archive = children.querySelector(".task-archive");
+        if (!archive) {
+          archive = mEl("details","task-archive");
+          archive.append(mEl("summary"));
+          children.append(archive);
+        }
+        const closed = tasks.filter(t=>t.status==="closed").length;
+        const late = tasks.filter(overdueTask).length;
+        const review = tasks.filter(t=>t.status==="review").length;
+        const regions = [...new Set(tasks.map(t=>t.region))].join("، ");
+        group.firstElementChild.textContent = "قرارداد "+number+" | "+regions+" · در جریان "+fa(tasks.length-closed-review)+" · بررسی مدیر "+fa(review)+" · بایگانی "+fa(closed)+(late?" · مهلت گذشته "+fa(late):"");
+        group.classList.toggle("has-overdue",late>0);
+        archive.hidden = !closed;
+        archive.firstElementChild.textContent = "بایگانی فعالیت‌های تأییدشده ("+fa(closed)+")";
+        let lastActive = null, lastClosed = archive.firstElementChild;
         for (const task of tasks) {
           const old = existing.get(task.id);
           existing.delete(task.id);
@@ -235,11 +290,15 @@ async function renderContractTasks(panel, admin) {
             old?.remove();
           }
           if (task.id === openedTask) group.open = card.open = true;
+          card.classList.toggle("overdue",overdueTask(task));
+          const archived = task.status==="closed";
+          if(archived && task.id===openedTask) archive.open=true;
+          const previous=archived?lastClosed:lastActive;
           if (previous ? previous.nextElementSibling !== card : children.firstElementChild !== card) {
             if (previous) previous.after(card);
             else children.prepend(card);
           }
-          previous = card;
+          if(archived) lastClosed=card; else lastActive=card;
         }
       }
       for (const card of existing.values()) card.remove();
@@ -249,6 +308,8 @@ async function renderContractTasks(panel, admin) {
           groups.delete(number);
         }
       }
+      if(openedTask)search.value="";
+      filterTree();
     };
     showTasks(tasks);
     {
@@ -272,4 +333,41 @@ async function renderContractTasks(panel, admin) {
   } catch (error) {
     message.textContent = error.message || "دریافت فعالیت‌ها انجام نشد.";
   }
+}
+
+function overdueTask(task){
+ return task.status==="open" && task.due_at && Date.parse(task.due_at)<=Date.now();
+}
+let deadlineTimer, deadlineSession=0;
+const alertedDeadlines=new Set();
+function displayDeadlines(items){
+ const banner=document.getElementById("deadline-alert");
+ if(!banner)return;
+ const late=items.filter(overdueTask);
+ banner.hidden=!late.length;
+ if(!late.length)return;
+ banner.textContent="مهلت پاسخ "+fa(late.length)+" فعالیت گذشته است · قرارداد "+[...new Set(late.map(t=>t.contract_number))].join("، ")+" · مشاهده پیگیری‌ها";
+ const fresh=late.map(t=>t.id+"-"+t.due_at).filter(key=>!alertedDeadlines.has(key));
+ if(fresh.length){
+  fresh.forEach(key=>alertedDeadlines.add(key));
+  navigator.vibrate?.([200,90,200]);
+ }
+}
+function monitorDeadlines(user){
+ clearInterval(deadlineTimer);
+ const session=++deadlineSession;
+ document.getElementById("deadline-alert")?.remove();
+ if(!["supervisor","admin"].includes(user?.role)||LOCAL_DEMO)return;
+ const banner=mButton("",()=>showWorkspaceTab("contract-tasks"));
+ banner.id="deadline-alert";banner.hidden=true;banner.setAttribute("role","alert");
+ document.getElementById("workspace-tabs").after(banner);
+ async function check(){
+  if(!document.getElementById("contract-tasks-panel").hidden||document.hidden)return;
+  try{
+   const tasks=await contractTaskRequest("/deadlines");
+   if(session===deadlineSession&&document.getElementById("contract-tasks-panel").hidden)displayDeadlines(tasks);
+  }catch{ /* Retry while the session is active. */ }
+ }
+ check();
+ deadlineTimer=setInterval(check,30000);
 }

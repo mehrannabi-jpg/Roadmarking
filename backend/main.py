@@ -7,13 +7,13 @@ import os
 import secrets
 import re
 import unicodedata
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Generator, Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Response
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import Date, DateTime, Float, ForeignKey, Integer, JSON, Numeric, String, create_engine, delete, func, select, inspect, text, update
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -56,6 +56,7 @@ class Report(Base):
     owner_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
     report_date: Mapped[date] = mapped_column(Date, index=True)
     region: Mapped[str] = mapped_column(String(100))
+    contract_number: Mapped[str | None] = mapped_column(String(120))
     project_code: Mapped[str | None] = mapped_column(String(120), nullable=True)
     device_name: Mapped[str] = mapped_column(String(120), default="")
     operator: Mapped[str] = mapped_column(String(120))
@@ -113,6 +114,8 @@ class ReportItem(Base):
 class RegionProject(Base):
     __tablename__ = "region_projects"
     region: Mapped[str] = mapped_column(String(120), primary_key=True)
+    contract_number: Mapped[str | None] = mapped_column(String(120))
+    inactive: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
     project_code: Mapped[str] = mapped_column(String(120))
 
 
@@ -218,6 +221,7 @@ class WarehouseBalance(Base):
 
 
 class ContractTask(Base):
+    due_at: Mapped[datetime | None] = mapped_column(DateTime)
     __tablename__ = "contract_tasks"
     id: Mapped[int] = mapped_column(primary_key=True)
     assignee_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
@@ -235,6 +239,14 @@ class ContractTask(Base):
 
 Base.metadata.create_all(bind=engine)
 with engine.begin() as connection:
+    for table, field, definition in (
+        ("contract_tasks", "due_at", "TIMESTAMP"),
+        ("region_projects", "contract_number", "VARCHAR(120)"),
+        ("region_projects", "inactive", "BOOLEAN NOT NULL DEFAULT false"),
+        ("reports", "contract_number", "VARCHAR(120)"),
+    ):
+        if field not in {col["name"] for col in inspect(connection).get_columns(table)}:
+            connection.execute(text(f"ALTER TABLE {table} ADD COLUMN {field} {definition}"))
     user_columns = {column["name"] for column in inspect(connection).get_columns("users")}
     if "archived_at" not in user_columns:
         connection.execute(text("ALTER TABLE users ADD COLUMN archived_at TIMESTAMP"))
@@ -383,6 +395,7 @@ class ReportInput(BaseModel):
     client_id: str | None = Field(default=None, max_length=80)
     report_date: date
     region: str = Field(min_length=1, max_length=100)
+    contract_number: str | None = Field(default=None, max_length=120)
     project_code: str | None = Field(default=None, max_length=120)
     device_name: str = Field(default="ثبت نشده", min_length=1, max_length=120)
     operator: str = Field(min_length=1, max_length=120)
@@ -549,6 +562,7 @@ class ReportOutput(BaseModel):
     id: int
     report_date: date
     region: str
+    contract_number: str | None = None
     project_code: str | None
     device_name: str
     operator: str
@@ -731,6 +745,14 @@ def report_people(_: User = Depends(get_current_user), db: Session = Depends(get
 
 
 class ContractTaskInput(BaseModel):
+    due_at: AwareDatetime | None = None
+
+    def task_values(self):
+        values = self.model_dump(exclude={"revision"})
+        if self.due_at:
+            values["due_at"] = self.due_at.astimezone(timezone.utc).replace(tzinfo=None)
+        return values
+
     model_config = ConfigDict(str_strip_whitespace=True)
     assignee_id: int = Field(gt=0)
     contract_number: str = Field(min_length=1, max_length=120)
@@ -757,15 +779,30 @@ class ContractTaskUpdate(BaseModel):
     note: str = Field(min_length=1, max_length=2000)
 
 
-@app.get("/api/contract-tasks")
-def list_contract_tasks(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    query = select(ContractTask, User.display_name.label("assignee_name")).join(User, User.id == ContractTask.assignee_id)
+def visible_contracts(query, user):
     if user.role == "supervisor":
         query = query.where(ContractTask.assignee_id == user.id)
     elif user.role != "admin":
         raise HTTPException(403, "دسترسی به پیگیری قراردادها مجاز نیست")
+    return query
+
+
+@app.get("/api/contract-tasks/deadlines")
+def task_deadlines(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    query = select(ContractTask.id, ContractTask.contract_number, ContractTask.due_at).where(
+        ContractTask.status == "open", ContractTask.due_at.is_not(None)
+    )
+    return [{"id": row.id, "contract_number": row.contract_number, "status": "open",
+             "due_at": row.due_at.isoformat() + "Z"} for row in db.execute(visible_contracts(query, user))]
+
+
+@app.get("/api/contract-tasks")
+def list_contract_tasks(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    query = select(ContractTask, User.display_name.label("assignee_name")).join(User, User.id == ContractTask.assignee_id)
+    query = visible_contracts(query, user)
     return [
         {"id": task.id, "assignee_id": task.assignee_id, "assignee_name": name, "contract_number": task.contract_number,
+         "due_at": task.due_at.isoformat() + "Z" if task.due_at else None,
          "region": task.region, "kind": task.kind, "statement_number": task.statement_number,
          "final_statement": task.final_statement, "description": task.description,
          "status": task.status, "revision": task.revision, "history": task.history,
@@ -779,7 +816,7 @@ def create_contract_task(payload: ContractTaskInput, _: User = Depends(require_a
     assignee = db.get(User, payload.assignee_id)
     if not assignee or assignee.role != "supervisor" or not assignee.active or assignee.archived_at or assignee.registration_pending:
         raise HTTPException(422, "یک ناظر فعال انتخاب کنید")
-    task = ContractTask(**payload.model_dump())
+    task = ContractTask(**payload.task_values())
     db.add(task)
     db.commit()
     return {"id": task.id}
@@ -799,7 +836,9 @@ def edit_contract_task(task_id: int, payload: ContractTaskEdit,
         raise HTTPException(409, "فعالیت بسته شده یا تغییر کرده است. فهرست را تازه‌سازی کنید.")
     if task.assignee_id != payload.assignee_id:
         raise HTTPException(422, "ناظر مسئول در ویرایش فعالیت قابل تغییر نیست")
-    values = payload.model_dump(exclude={"revision"})
+    values = payload.task_values()
+    if "due_at" not in payload.model_fields_set:
+        values.pop("due_at")
     if all(getattr(task, field) == value for field, value in values.items()):
         return
     entry = {"action": "edit", "note": "مشخصات فعالیت ویرایش شد", "author": admin.display_name,
@@ -970,9 +1009,51 @@ class RegionProjectInput(BaseModel):
     project_code: str = Field(default="", max_length=120)
 
 
+class ProjectChange(RegionProjectInput):
+    region: str = Field(min_length=1, max_length=100)
+    contract_number: str = Field(default="", max_length=120)
+    action: Literal["save", "remove"]
+
+
+@app.get("/api/warehouse/projects")
+def project_directory(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    return [{"region": item.region, "inactive": item.inactive,
+             "project_code": "" if item.inactive else item.project_code,
+             "contract_number": "" if item.inactive else item.contract_number or ""}
+            for item in db.scalars(select(RegionProject).order_by(RegionProject.region))]
+
+
+@app.post("/api/warehouse/projects")
+def change_project(payload: ProjectChange, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    require_permission(user, "edit_reports", "technical")
+    if payload.action == "save" and not (payload.project_code and payload.contract_number):
+        raise HTTPException(422, "کد پروژه و شماره قرارداد را وارد کنید")
+    item = db.get(RegionProject, payload.region)
+    if item is None:
+        item = RegionProject(region=payload.region, project_code="")
+        db.add(item)
+    item.inactive = payload.action == "remove"
+    if not item.inactive:
+        item.project_code = payload.project_code
+        item.contract_number = payload.contract_number
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "منطقه هم‌زمان ثبت شد، فهرست را به‌روز کنید")
+    return project_directory(user, db)
+
+
+def project_contract(db, region):
+    entry = db.get(RegionProject, region)
+    if entry and entry.inactive:
+        raise HTTPException(409, "این منطقه حذف شده است، فهرست را به‌روز کنید")
+    return entry.contract_number if entry else None
+
+
 @app.get("/api/warehouse/region-projects")
 def list_region_projects(_: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    return {entry.region: entry.project_code for entry in db.scalars(select(RegionProject))}
+    return {entry.region: entry.project_code for entry in db.scalars(select(RegionProject)) if not entry.inactive}
 
 
 @app.post("/api/warehouse/region-projects")
@@ -1153,7 +1234,7 @@ def remove_operation_wage_rate(payload: OperationWageRateInput, _: User = Depend
 
 def region_project(db: Session, region: str | None, fallback: str = "") -> str:
     entry = db.get(RegionProject, region) if region else None
-    return entry.project_code if entry is not None else fallback
+    return entry.project_code if entry is not None and not entry.inactive else fallback
 
 
 @app.get("/api/warehouse/materials", response_model=list[MaterialInput])
@@ -1769,6 +1850,11 @@ def edit_work_report(request_id: str, payload: TechnicalReportEdit, user: User =
     if not isinstance(project_code, str) or len(project_code) > 120:
         raise HTTPException(422, "کد پروژه معتبر نیست")
     report["project_code"] = project_code.strip()
+    if report["region"] != work.report.get("region"):
+        report["contract_number"] = project_contract(db, report["region"])
+        report["project_code"] = region_project(db, report["region"], report["project_code"])
+    else:
+        report["contract_number"] = work.report.get("contract_number")
     work.destination = destination
     report.update({name: work.report[name] for name in ("id", "report_no", "client_id", "created_at") if name in work.report})
     report["owner_user_id"] = work.actor_id
@@ -1826,6 +1912,7 @@ def create_work_report(payload: WorkReportInput, user: User = Depends(get_curren
     report["owner_user_id"] = user.id
     report["work_flow"] = payload.request_id
     report["project_code"] = region_project(db, str(report.get("region") or ""), str(report.get("project_code") or ""))
+    report["contract_number"] = project_contract(db, report["region"])
     work = CrewWorkReport(request_id=payload.request_id, crew_type=payload.crew_type,
                          destination=payload.destination, actor_id=user.id, supervisor_id=supervisor.id if supervisor else None, report=report, stock=[])
     db.add(work)
@@ -2009,7 +2096,8 @@ def apply_legacy_report(db, report, payload, default_supervisor, white_opening, 
     yellow_total = payload.yellow_consumed
     values = dict(
         report_date=payload.report_date, region=payload.region.strip(),
-        project_code=((payload.project_code or "").strip() if preserve_project else region_project(db, payload.region.strip(), (payload.project_code or "").strip())) or None,
+        contract_number=report.contract_number if preserve_project and report.region == payload.region.strip() else project_contract(db, payload.region.strip()),
+        project_code=((payload.project_code or "").strip() if preserve_project and report.region == payload.region.strip() else region_project(db, payload.region.strip(), (payload.project_code or "").strip())) or None,
         device_name=payload.device_name.strip(), operator=payload.operator.strip(), assistant_operator=payload.assistant_operator.strip(),
         supervisor_name=payload.supervisor_name.strip() or default_supervisor,
         white_opening=white_opening, white_received=payload.white_received,

@@ -173,7 +173,6 @@ function chooseMapPoint(row,kind){
  btn("ثبت نقطه",()=>{if(!chosen){info.textContent="ابتدا نقطه را انتخاب کنید.";return;}const [a,b]=chosen;row.dataset[kind+"Lat"]=String(a);row.dataset[kind+"Lon"]=String(b);row.querySelector(".gps-"+kind).value=a.toFixed(6)+", "+b.toFixed(6);overlay.remove();});btn("بازگشت",()=>overlay.remove());const credit=document.createElement("a");credit.href="https://www.openstreetmap.org/copyright";credit.target="_blank";credit.rel="noopener";credit.textContent="© OpenStreetMap contributors";overlay.append(bar,info,canvas,credit);if(row.dataset[kind+"Lat"])chosen=[lat,lon];requestAnimationFrame(draw);
 }
 function makeXlsx(workbook){
- const enc=new TextEncoder();
  const xml=value=>String(value??"").replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g,"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
  function col(index){
   let name="";
@@ -184,7 +183,35 @@ function makeXlsx(workbook){
  const rel="http://schemas.openxmlformats.org/officeDocument/2006/relationships";
  const pkg="http://schemas.openxmlformats.org/package/2006/relationships";
  const types="application/vnd.openxmlformats-officedocument.spreadsheetml";
- const sheets=Array.isArray(workbook[0])?[{name:"گزارش",rows:workbook}]:workbook;
+ const sections=Array.isArray(workbook[0])?[{name:"گزارش",rows:workbook}]:workbook;
+ const combined=[],styles=[],merges=[];
+ let columns=1;
+ for(const {rows} of sections)for(const row of rows)columns=Math.max(columns,row.length);
+ for(const {name,rows,totals=[],spans=[]} of sections){
+  if(!rows.length)continue;
+  if(combined.length)combined.push([]);
+  combined.push([name]);styles[combined.length-1]=1;
+  if(columns>1)merges.push("A"+combined.length+":"+col(columns-1)+combined.length);
+  const first=combined.length+2;
+  for(const [index,row] of rows.entries()){
+   styles[combined.length]=index===0?3:index%2===0?2:0;
+   combined.push([...row]);
+  }
+  for(const [offset,column,count] of spans){
+   const start=first+offset;
+   merges.push(col(column)+start+":"+col(column)+(start+count-1));
+   for(let i=1;i<count;i++)combined[start-1+i][column]="";
+  }
+  if(totals.length){
+   const last=combined.length;
+   styles[last]=3;
+   combined.push(rows[0].map((_,i)=>i===0?"جمع کل":totals.includes(i)?{
+    formula:last>=first?"SUM("+col(i)+first+":"+col(i)+last+")":"0",
+    value:rows.slice(1).reduce((sum,r)=>sum+(typeof r[i]==="number"?r[i]:0),0)
+   }:""));
+  }
+ }
+ const sheets=[{name:"گزارش",rows:combined}];
  const files={
   "[Content_Types].xml":'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="'+types+'.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="'+types+'.styles+xml"/>'+sheets.map((_,i)=>'<Override PartName="/xl/worksheets/sheet'+(i+1)+'.xml" ContentType="'+types+'.worksheet+xml"/>').join("")+'</Types>',
   "_rels/.rels":'<Relationships xmlns="'+pkg+'"><Relationship Id="rId1" Type="'+rel+'/officeDocument" Target="xl/workbook.xml"/></Relationships>',
@@ -192,18 +219,15 @@ function makeXlsx(workbook){
   "xl/_rels/workbook.xml.rels":'<Relationships xmlns="'+pkg+'">'+sheets.map((_,i)=>'<Relationship Id="rId'+(i+1)+'" Type="'+rel+'/worksheet" Target="worksheets/sheet'+(i+1)+'.xml"/>').join("")+'<Relationship Id="styles" Type="'+rel+'/styles" Target="styles.xml"/></Relationships>',
   "xl/styles.xml":'<styleSheet xmlns="'+ns+'"><fonts count="3"><font><sz val="11"/><name val="Tahoma"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Tahoma"/></font><font><b/><sz val="11"/><color rgb="FF182554"/><name val="Tahoma"/></font></fonts><fills count="5"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF172454"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFF0F3FB"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFFE4CC"/></patternFill></fill></fills><borders count="2"><border/><border>'+["left","right","top","bottom"].map(side=>'<'+side+' style="thin"><color rgb="FFDCE2F0"/></'+side+'>').join("")+'</border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="4">'+[[0,0],[1,2],[0,3],[2,4]].map(([font,fill])=>'<xf numFmtId="0" fontId="'+font+'" fillId="'+fill+'" borderId="1" xfId="0" applyAlignment="1"><alignment horizontal="right" vertical="center" readingOrder="2" wrapText="1"/></xf>').join("")+'</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>'
  };
- sheets.forEach(({rows,totals=[],summary=false},index)=>{
-  const width=rows[0].length;
-  const lastData=rows.length;
-  const totalRow=totals.length?Array.from({length:width},(_,i)=>i===0?"جمع کل":totals.includes(i)?{formula:lastData>1?"SUM("+col(i)+"2:"+col(i)+lastData+")":"0",value:rows.slice(1).reduce((sum,r)=>sum+(typeof r[i]==="number"?r[i]:0),0)}:""):null;
-  const data=totalRow?[...rows,totalRow]:rows;
-  const widths=rows[0].map((heading,i)=>{
-   const size=rows.reduce((max,row)=>Math.max(max,String(row[i]??"").length),heading.length);
-   return Math.max(14,Math.min(48,size+5));
+ sheets.forEach(({rows:data},index)=>{
+  const width=columns;
+  const widths=Array.from({length:width},(_,i)=>{
+   const size=data.reduce((max,row)=>Math.max(max,String(row[i]??"").length),0);
+   return Math.max(12,Math.min(42,size+4));
   });
   const cols=widths.map((width,i)=>'<col min="'+(i+1)+'" max="'+(i+1)+'" width="'+width+'" customWidth="1"/>').join("");
   const body=data.map((row,i)=>{
-   const style=i===0?1:totalRow&&i===lastData?3:i%2===0?2:0;
+   const style=styles[i]??0;
    const cells=Array.from({length:width},(_,j)=>{
     const value=row[j],attr=' r="'+col(j)+(i+1)+'" s="'+style+'"';
     if(value?.formula)return '<c'+attr+'><f>'+value.formula+'</f><v>'+value.value+'</v></c>';
@@ -214,24 +238,31 @@ function makeXlsx(workbook){
    const height=Math.min(180,Math.max(i===0?24:19,lines*16+3));
    return '<row r="'+(i+1)+'" ht="'+height+'" customHeight="1">'+cells+'</row>';
   }).join("");
-  files["xl/worksheets/sheet"+(index+1)+".xml"]='<worksheet xmlns="'+ns+'"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><sheetViews><sheetView workbookViewId="0" rightToLeft="1"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>'+cols+'</cols><sheetData>'+body+'</sheetData>'+(summary?'':'<autoFilter ref="A1:'+col(width-1)+lastData+'"/>')+'<pageMargins left="0.4" right="0.4" top="0.45" bottom="0.45" header="0.2" footer="0.2"/><pageSetup paperSize="9" orientation="portrait" fitToWidth="1" fitToHeight="0"/></worksheet>';
+  files["xl/worksheets/sheet"+(index+1)+".xml"]='<worksheet xmlns="'+ns+'"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><sheetViews><sheetView workbookViewId="0" rightToLeft="1"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>'+cols+'</cols><sheetData>'+body+'</sheetData>' +(merges.length?'<mergeCells count="'+merges.length+'">'+merges.map(ref=>'<mergeCell ref="'+ref+'"/>').join("")+'</mergeCells>':'')+'<pageMargins left="0.4" right="0.4" top="0.45" bottom="0.45" header="0.2" footer="0.2"/><pageSetup paperSize="9" orientation="'+(width>7?'landscape':'portrait')+'" fitToWidth="1" fitToHeight="1"/></worksheet>';
  });
+ return officeZip(files,"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+}
+function officeZip(files,type){
+ const enc=new TextEncoder();
  const parts=[],central=[];let offset=0,centralSize=0;const header=n=>{const b=new Uint8Array(n),d=new DataView(b.buffer);return {b,u16:(i,v)=>d.setUint16(i,v,true),u32:(i,v)=>d.setUint32(i,v>>>0,true)};};
  function crc(b){let c=-1;for(const x of b){c^=x;for(let k=0;k<8;k++)c=(c>>>1)^((c&1)?0xedb88320:0);}return (c^-1)>>>0;}
  for(const [name,value] of Object.entries(files)){const n=enc.encode(name),b=enc.encode(value),c=crc(b),h=header(30);h.u32(0,0x04034b50);h.u16(4,20);h.u32(14,c);h.u32(18,b.length);h.u32(22,b.length);h.u16(26,n.length);parts.push(h.b,n,b);const z=header(46);z.u32(0,0x02014b50);z.u16(4,20);z.u16(6,20);z.u32(16,c);z.u32(20,b.length);z.u32(24,b.length);z.u16(28,n.length);z.u32(42,offset);central.push(z.b,n);centralSize+=46+n.length;offset+=30+n.length+b.length;}
- const end=header(22);end.u32(0,0x06054b50);end.u16(8,Object.keys(files).length);end.u16(10,Object.keys(files).length);end.u32(12,centralSize);end.u32(16,offset);return new Blob([...parts,...central,end.b],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});
+ const end=header(22);end.u32(0,0x06054b50);end.u16(8,Object.keys(files).length);end.u16(10,Object.keys(files).length);end.u32(12,centralSize);end.u32(16,offset);return new Blob([...parts,...central,end.b],{type});
 }
 async function saveXlsxFile(rows,name,target){
- const blob=makeXlsx(rows);
+ return saveOfficeFile(makeXlsx(rows),name,target);
+}
+async function saveOfficeFile(blob,name,target){
+ const format=name.endsWith(".docx")?"Word":"Excel";
  if(window.Capacitor?.isNativePlatform?.()){
   const fs=window.Capacitor.Plugins?.Filesystem,share=window.Capacitor.Plugins?.Share;
   if(!fs||!share)throw Error("این APK فاقد امکان ذخیره بومی است؛ نسخه جدید را نصب کنید.");
   const data=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(",")[1]);reader.onerror=reject;reader.readAsDataURL(blob);});
   const result=await fs.writeFile({path:name,data,directory:"CACHE"});
-  await share.share({title:"خروجی اکسل خط‌کشی",files:[result.uri],dialogTitle:"ذخیره یا ارسال فایل اکسل"});
+  await share.share({title:"خروجی "+format,files:[result.uri],dialogTitle:"ذخیره یا ارسال "+format});
   return;
  }
- const old=target.querySelector(".xlsx-download");if(old)old.remove();const url=URL.createObjectURL(blob),link=document.createElement("a");link.className="button secondary xlsx-download";link.href=url;link.download=name;link.textContent="دانلود فایل XLSX";target.prepend(link);link.click();setTimeout(()=>URL.revokeObjectURL(url),600000);
+ const old=target.querySelector(".xlsx-download");if(old)old.remove();const url=URL.createObjectURL(blob),link=document.createElement("a");link.className="button secondary xlsx-download";link.href=url;link.download=name;link.textContent="دانلود فایل "+format;target.prepend(link);link.click();setTimeout(()=>URL.revokeObjectURL(url),600000);
 }
 
 function renderAssignedReports(){
@@ -321,6 +352,7 @@ function showWorkspaceTab(tab,warehouseFilter){
  const account=document.getElementById("account-panel");if(account)account.hidden=tab!=="account";
  axial.hidden=!(axialEntry||axialReports);manual.hidden=!(manualEntry||manualReports);
  if(!manual.hidden)initManual();
+ if(user && (axialEntry||manualEntry||tab==="contract-tasks"))loadRegionProjects();
  techPanel.hidden=tab!=="technical";if(!techPanel.hidden)renderTechnical();
  warehouse.hidden=tab!=="warehouse";
  if(warehouse.hidden)warehouse.replaceChildren();else renderWarehouse(warehouseFilter);
@@ -343,8 +375,11 @@ function showWorkspaceTab(tab,warehouseFilter){
 
 const reportPreviewCss=`
  *{box-sizing:border-box}
- body{font-family:Tahoma,Arial,sans-serif;font-size:10pt;color:#172146;direction:rtl;margin:0;padding:12px}
+ body{font-family:"B Nazanin",Nazanin,Tahoma,Arial,sans-serif;font-size:10pt;color:#172146;direction:rtl;margin:0;padding:12px}
  @media print{body{padding:0}}
+ td[rowspan]{vertical-align:middle}
+ .accounting-letter{font-size:14pt;line-height:1.75}
+ .accounting-letter h3,.accounting-letter .subject,th,h1,h2,h3,h4{font-family:"B Titr",Titr,"B Nazanin",Tahoma}
  h1,h2,h3,h4{break-after:avoid;color:#182554}
  h1,h2{font-size:15pt;margin:0 0 10px}
  table{width:100%;border-collapse:collapse;table-layout:fixed;margin:8px 0}
@@ -435,7 +470,7 @@ function showReportPreview(content){
   frame.srcdoc='<!doctype html><html dir="rtl" lang="fa"><head><meta charset="utf-8"><title>گزارش خط‌کشی</title><style>@page{size:A4 '+mode+';margin:11mm}'+reportPreviewCss+'</style></head><body class="'+mode+'">'+clone.outerHTML+'</body></html>';
  }
  overlay.append(toolbar,frame);document.body.append(overlay);
- render("landscape");
+ render(content.querySelector(".accounting-letter")?"portrait":"landscape");
 }
 function previewManualReport(card){
  const report=mEl("section");

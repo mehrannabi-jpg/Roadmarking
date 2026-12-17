@@ -126,6 +126,7 @@ function mountAccountSettings(){
 }
 
 function updateAuthView() {
+  monitorDeadlines(currentUser());
   const user = currentUser();
   document.getElementById("login-panel").hidden = !!user;
   const registration = document.getElementById("registration-panel");
@@ -409,13 +410,15 @@ function filteredAxialReports(reports,remoteReports){
 }
 function renderReports(reports,remoteReports=[]){
  const target=document.getElementById("reports");target.replaceChildren();
- for(const r of filteredAxialReports(reports,remoteReports)){const no=r.report_no||r.id;const date=isoToJalali(r.report_date);target.append(reportSummary([date,r.operator||r.device_name,fa(no),r.region+" | "+projectCode(r)],[["نمایش / چاپ",()=>printReport(r)],["اکسل",()=>exportFullTechnicalReport({kind:"axial",report:r,work:centralWorkReports.find(item=>item.request_id===r.work_flow)},target)]]));}
+ const shown=filteredAxialReports(reports,remoteReports);
+ for(const r of shown){const no=r.report_no||r.id;const date=isoToJalali(r.report_date);target.append(reportSummary([date,r.operator||r.device_name,fa(no),r.region+" | "+projectCode(r)],[["نمایش / چاپ",()=>printReport(r)],["اکسل",()=>exportFullTechnicalReport({kind:"axial",report:r,work:centralWorkReports.find(item=>item.request_id===r.work_flow)},target)]]));}
+ groupReportRows(target,shown,document.getElementById("axial-sort").value);
  if(!target.children.length)target.textContent="گزارشی یافت نشد.";
 }
 async function exportReportsExcel(selected){
  const all=Array.isArray(selected)?selected:filteredAxialReports(readReports(),remoteReportsCache);if(!all.length){statusEl.textContent="گزارشی برای خروجی گرفتن وجود ندارد.";return;}
- const headers=["شماره گزارش","تاریخ شمسی","دستگاه","منطقه","کد پروژه","اپراتور","کمک‌اپراتور","ناظر","اکیپ خط‌نگهدار","تعداد نیرو","سواری","نیسان"];
- const reportRows=all.map(r=>[r.report_no||r.id,isoToJalali(r.report_date),r.device_name,r.region,projectCode(r),
+ const headers=["شماره گزارش","تاریخ شمسی","دستگاه","منطقه","کد پروژه","شماره قرارداد","اپراتور","کمک‌اپراتور","ناظر","اکیپ خط‌نگهدار","تعداد نیرو","سواری","نیسان"];
+ const reportRows=all.map(r=>[r.report_no||r.id,isoToJalali(r.report_date),r.device_name,r.region,projectCode(r),contractNumber(r),
   r.operator,r.assistant_operator,r.supervisor_name,r.line_maintenance_team,r.line_maintenance_count,yesNo(r.vehicle_passenger),yesNo(r.vehicle_nissan)]);
  const stock=["موجودی قبلی","دریافتی","مصرف","مانده"];
  const stockHeaders=["سفید","زرد","تینر"].flatMap(color=>stock.map(label=>label+" "+color));
@@ -482,7 +485,7 @@ form.addEventListener("submit",async event=>{
  if(number("#white-opening")+number("#white-received")-number("#white-consumed")<0||number("#yellow-opening")+number("#yellow-received")-number("#yellow-consumed")<0||number("#thinner-opening")+number("#thinner-received")-number("#thinner-consumed")<0){statusEl.textContent="موجودی رنگ یا تینر کافی نیست؛ مصرف نباید از موجودی قبلی به‌علاوه دریافتی بیشتر باشد.";showSaveFeedback(statusEl.textContent,true);return;}
 
  const totals=calculate(),whiteOpening=number("#white-opening"),whiteReceived=number("#white-received"),yellowOpening=number("#yellow-opening"),yellowReceived=number("#yellow-received"),thinnerOpening=number("#thinner-opening"),thinnerReceived=number("#thinner-received"),thinnerConsumed=number("#thinner-consumed"),reports=readReports(),id=Date.now(),user=currentUser();
- const report={id,report_no:nextReportNumber(),owner_user_id:user.id,client_id:crypto.randomUUID?.()||("local-"+id+"-"+Math.random().toString(36).slice(2)),synced:false,report_date:jalaliToISO(document.getElementById("report-date").value),device_name:document.getElementById("device-name").value,region:document.getElementById("region").value.trim(),project_code:projectCode({region:document.getElementById("region").value}).replace(/^—$/,""),operator:document.getElementById("operator").value,assistant_operator:document.getElementById("assistant").value,supervisor_name:document.getElementById("supervisor").value,line_maintenance_team:document.getElementById("line-maintenance-team").value,line_maintenance_count:Number(document.getElementById("line-maintenance-count").value),vehicle_passenger:document.getElementById("vehicle-passenger").checked,vehicle_nissan:document.getElementById("vehicle-nissan").checked,thinner_opening:thinnerOpening,thinner_received:thinnerReceived,thinner_consumed:thinnerConsumed,thinner_balance:thinnerOpening+thinnerReceived-thinnerConsumed,white_opening:whiteOpening,white_received:whiteReceived,white_consumed:totals.white_consumed,white_balance:whiteOpening+whiteReceived-totals.white_consumed,yellow_opening:yellowOpening,yellow_received:yellowReceived,yellow_consumed:totals.yellow_consumed,yellow_balance:yellowOpening+yellowReceived-totals.yellow_consumed,created_at:new Date().toISOString(),items:items.map(item=>({...item,white_rate_per_meter:0,yellow_rate_per_meter:0,white_consumption:0,yellow_consumption:0}))};
+ const report={id,report_no:nextReportNumber(),owner_user_id:user.id,client_id:crypto.randomUUID?.()||("local-"+id+"-"+Math.random().toString(36).slice(2)),synced:false,report_date:jalaliToISO(document.getElementById("report-date").value),device_name:document.getElementById("device-name").value,region:document.getElementById("region").value.trim(),contract_number:contractNumber({region:document.getElementById("region").value}),project_code:projectCode({region:document.getElementById("region").value}).replace(/^—$/,""),operator:document.getElementById("operator").value,assistant_operator:document.getElementById("assistant").value,supervisor_name:document.getElementById("supervisor").value,line_maintenance_team:document.getElementById("line-maintenance-team").value,line_maintenance_count:Number(document.getElementById("line-maintenance-count").value),vehicle_passenger:document.getElementById("vehicle-passenger").checked,vehicle_nissan:document.getElementById("vehicle-nissan").checked,thinner_opening:thinnerOpening,thinner_received:thinnerReceived,thinner_consumed:thinnerConsumed,thinner_balance:thinnerOpening+thinnerReceived-thinnerConsumed,white_opening:whiteOpening,white_received:whiteReceived,white_consumed:totals.white_consumed,white_balance:whiteOpening+whiteReceived-totals.white_consumed,yellow_opening:yellowOpening,yellow_received:yellowReceived,yellow_consumed:totals.yellow_consumed,yellow_balance:yellowOpening+yellowReceived-totals.yellow_consumed,created_at:new Date().toISOString(),items:items.map(item=>({...item,white_rate_per_meter:0,yellow_rate_per_meter:0,white_consumption:0,yellow_consumption:0}))};
  const submit=form.querySelector("[type=submit]");
  if(submit.disabled)return;
  submit.disabled=true;

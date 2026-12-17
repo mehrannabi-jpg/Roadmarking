@@ -240,7 +240,7 @@ function initManual(){
  const root=document.getElementById("manual-panels");if(root.childElementCount)return;
  const user=currentUser();if(!user)return;
  const canWrite=["admin","operator","manager"].includes(user.role);
- const banner=mEl("div","workspace-banner manual-banner");const title=mEl("div");title.append(mEl("span","eyebrow","اکیپ دستی"),mEl("h2",null,"عملیات خط‌کشی دستی"),mEl("p",null,"مدیریت اقلام و محاسبه سطح عملیات"));const icon=mEl("div","crosswalk-symbol");icon.setAttribute("aria-hidden","true");banner.append(title,icon);root.append(banner);const panel=mEl("section","panel manual-entry-panel");panel.append(mEl("h2",null,"ثبت گزارش اکیپ دستی"),mEl("p","hint","نسخه آزمایشی: انبار هر اکیپ مستقل است؛ داده‌های دستی فقط در این دستگاه و حساب ذخیره می‌شوند."));
+ const banner=mEl("div","workspace-banner manual-banner");const title=mEl("div");title.append(mEl("span","eyebrow","اکیپ دستی"),mEl("h2",null,"عملیات خط‌کشی دستی"),mEl("p",null,"مدیریت اقلام و محاسبه سطح عملیات"));const icon=mEl("div","crosswalk-symbol");icon.setAttribute("aria-hidden","true");banner.append(title,icon);root.append(banner);const panel=mEl("section","panel manual-entry-panel");panel.append(mEl("h2",null,"ثبت گزارش اکیپ دستی"),mEl("p","hint","برای هر محل اجرا، آدرس و الگو را یک‌بار وارد کنید و زیرالگوهای اجراشده را تکمیل کنید."));
  const f=mEl("form");const header=mEl("div","manual-grid");const crew=mSelect(registeredPeople("manager").map(person=>person.name),"انتخاب اکیپ"),region=mSelect(Array.from(document.getElementById("region").options).map(o=>o.value).filter(Boolean),"انتخاب منطقه"),supervisor=mSelect([],"انتخاب ناظر");
  const supervisors=registeredPeople("supervisor");
  supervisor.append(...supervisors.map(person=>new Option(person.name,String(person.id))));
@@ -253,7 +253,7 @@ function initManual(){
  lockCrew();
  const date=mEl("input");date.value=jalaliToday();date.required=true;date.placeholder="۱۴۰۵/۰۹/۱۴";
  const workers=mSelect(["1","2","3","4","5"],"تعداد کارگر"),car=mEl("input");car.type="checkbox";car.className="lacquer-check";panel.append(mButton("دریافتی و مانده انبار اکیپ",()=>showWorkspaceTab("warehouse",{crew_type:"manual",destination:crew.value,region:region.value})));
- header.append(mLabel("تاریخ شمسی",attachManualCalendar(date)),mLabel("نام اکیپ",crew),mLabel("تعداد کارگر",workers),mLabel("سواری",car),mLabel("منطقه",region),mLabel("نام ناظر",supervisor));f.append(header);
+ header.append(mLabel("تاریخ شمسی",attachManualCalendar(date)),mLabel("نام اکیپ",crew),mLabel("تعداد کارگر",workers),mLabel("سواری",car),mLabel("منطقه",region),mLabel("نام ناظر",supervisor));f.append(header);bindProject(region);
  const centralStock=mEl("div");f.append(centralStock);
  const status=mEl("p","manual-alert");status.setAttribute("role","status");
  const ops=mEl("div","manual-block"),operationRows=mEl("div");
@@ -343,14 +343,14 @@ function initManual(){
  const reportsPanel=mEl("section","panel manual-reports-panel"),cards=mEl("div");
  const filter=mSelect(["همه اکیپ‌ها",...registeredPeople("manager").map(person=>person.name)]);filter.value="همه اکیپ‌ها";filter.onchange=()=>render();const search=mEl("input");search.type="search";search.placeholder="نام اکیپ، تاریخ یا شماره گزارش";search.oninput=()=>render();
  const project=projectFilter(()=>render());const sort=reportSortSelect();sort.onchange=()=>render();const filtered=()=>[...new Map([...manualRead(),...centralWorkReports.filter(work=>work.crew_type==="manual").map(work=>work.report)].map(report=>[report.work_flow||report.id,report])).values()].filter(r=>matchesProject(r,project.value)&&(filter.value==="همه اکیپ‌ها"||r.crew===filter.value)&&reportSearch([r.crew,r.date,r.report_no,r.region],search.value));
- reportsPanel.append(mEl("h2",null,"گزارش‌های اکیپ دستی"),mLabel("فیلتر گزارش‌ها",filter),mLabel("کد پروژه",project),mLabel("جستجو",search),mLabel("مرتب‌سازی",sort),mButton("خروجی اکسل",()=>exportManual(filtered())),cards);root.append(reportsPanel);
+ reportsPanel.append(mEl("h2",null,"گزارش‌های اکیپ دستی"),mLabel("فیلتر گزارش‌ها",filter),mLabel("کد پروژه",project),mLabel("جستجو",search),mLabel("گروه‌بندی و ترتیب",sort),mButton("خروجی اکسل",()=>exportManual(filtered())),cards);root.append(reportsPanel);
  async function exportManual(data){
   try{
    if(!data.length)throw Error("گزارشی برای خروجی وجود ندارد.");
    const fields=["opening","received","consumed","returned","balance"];
    const sheets=[operationExportSheet("manual",data),{name:"مشخصات گزارش",
-    rows:[["شماره گزارش","تاریخ","اکیپ","منطقه","کد پروژه","ناظر","تعداد کارگر","سواری"],
-     ...data.map(r=>[r.report_no,r.date,r.crew,r.region,projectCode(r),r.supervisor,r.workers,yesNo(r.car)])]},
+    rows:[["شماره گزارش","تاریخ","اکیپ","منطقه","کد پروژه","شماره قرارداد","ناظر","تعداد کارگر","سواری"],
+     ...data.map(r=>[r.report_no,r.date,r.crew,r.region,projectCode(r),contractNumber(r),r.supervisor,r.workers,yesNo(r.car)])]},
     {name:"انبار",rows:[["شماره گزارش","قلم","قبلی","دریافتی","مصرف","برگشتی","مانده"],
      ...data.flatMap(r=>[...new Set(fields.flatMap(field=>Object.keys(r[field]||{})))].filter(name=>fields.some(field=>r[field]?.[name]))
       .map(name=>[r.report_no,name,...fields.map(field=>r[field]?.[name]??"—")]))]},
@@ -359,10 +359,11 @@ function initManual(){
   }catch(error){showSaveFeedback(error.message,true);}
  }
  function resetEdit(){editingId=null;f.reset();lockCrew();date.value=jalaliToday();operationRows.replaceChildren();operation();save.textContent="✓ ثبت گزارش دستی";cancel.hidden=true;refresh();refreshWarehouseStock();render();}
- function edit(r){editingId=r.id;crew.value=r.crew;region.value=r.region;supervisor.value=String(supervisors.find(person=>person.id===r.supervisor_id||person.name===r.supervisor)?.id??"");date.value=r.date;workers.value=r.workers?String(r.workers):"";car.checked=!!r.car;operationRows.replaceChildren();for(const o of r.operations)operation(o);refresh();refreshWarehouseStock();save.textContent="✓ ذخیره تغییرات گزارش";cancel.hidden=false;showWorkspaceTab("entry");panel.scrollIntoView({behavior:"smooth"});}
+ function edit(r){editingId=r.id;crew.value=r.crew;region.value=r.region;region.updateProject();supervisor.value=String(supervisors.find(person=>person.id===r.supervisor_id||person.name===r.supervisor)?.id??"");date.value=r.date;workers.value=r.workers?String(r.workers):"";car.checked=!!r.car;operationRows.replaceChildren();for(const o of r.operations)operation(o);refresh();refreshWarehouseStock();save.textContent="✓ ذخیره تغییرات گزارش";cancel.hidden=false;showWorkspaceTab("entry");panel.scrollIntoView({behavior:"smooth"});}
  function render(){
   cards.replaceChildren();
-  for(const report of sortEntries(filtered(),sort.value)){
+  const shown=sortEntries(filtered(),sort.value);
+  for(const report of shown){
    const work=centralWorkReports.find(item=>item.request_id===report.work_flow);
    const entry={kind:"manual",report,work};
    const actions=[["نمایش / چاپ",()=>openTechnicalReport(entry)],
@@ -370,11 +371,12 @@ function initManual(){
    if(canWrite&&!report.work_flow)actions.push(["ویرایش",()=>edit(report)]);
    cards.append(reportSummary([report.date,report.crew,fa(report.report_no),report.region+" | "+projectCode(report)],actions));
   }
+  groupReportRows(cards,shown,sort.value);
   if(!cards.children.length)cards.append(mEl("p","muted","گزارشی ثبت نشده است."));
  }
 
  crew.onchange=()=>{refresh();refreshWarehouseStock();};
  f.onsubmit=async e=>{e.preventDefault();if(save.disabled)return;save.disabled=true;try{if(!canWrite||!currentUser())throw Error("اجازه ثبت ندارید");jalaliToISO(date.value);const reports=manualRead(),prior=reports.find(r=>r.id===editingId);const operations=Array.from(operationRows.children).map(o=>o.collect());validateOperationReport("manual",{crew:crew.value,region:region.value,supervisor:officeSupervisor()?.name||supervisor.value,date:date.value,workers:workers.value,operations});
- const area=mRound(operations.flatMap(o=>o.details).reduce((s,d)=>s+d.area_m2,0));const record={id:editingId??Date.now(),report_no:reports.find(x=>x.id===editingId)?.report_no??nextReportNumber(),date:date.value,project_code:(reports.find(x=>x.id===editingId&&x.region===region.value)?.project_code||projectCode({region:region.value}).replace(/^—$/,"")),crew:crew.value,region:region.value,supervisor:officeSupervisor()?.name||supervisor.value,supervisor_id:officeSupervisor()?.id,workers:Number(workers.value),car:car.checked,received:prior?.received||{},consumed:prior?.consumed||{},returned:prior?.returned||{},operations,area};if(!prior)await saveOperationWork("manual",record);const index=reports.findIndex(x=>x.id===editingId);if(index>=0)reports[index]=record;else reports.push(record);const rebuilt=manualRebuild(reports);localStorage.setItem(manualKey(),JSON.stringify(rebuilt));if(prior)queueTechnical("manual",rebuilt.find(x=>x.id===record.id));const edited=editingId!==null;resetEdit();showWorkspaceTab(edited?"reports":"warehouse",{crew_type:"manual",destination:record.crew});showSaveFeedback(edited?"تغییرات گزارش دستی ذخیره شد.":"گزارش دستی ثبت شد."); }catch(err){status.textContent=err.message;showSaveFeedback(err.message,true);}finally{save.disabled=false;}};
+ const area=mRound(operations.flatMap(o=>o.details).reduce((s,d)=>s+d.area_m2,0));const record={id:editingId??Date.now(),report_no:reports.find(x=>x.id===editingId)?.report_no??nextReportNumber(),date:date.value,contract_number:prior?.region===region.value?contractNumber(prior):contractNumber({region:region.value}),project_code:(reports.find(x=>x.id===editingId&&x.region===region.value)?.project_code||projectCode({region:region.value}).replace(/^—$/,"")),crew:crew.value,region:region.value,supervisor:officeSupervisor()?.name||supervisor.value,supervisor_id:officeSupervisor()?.id,workers:Number(workers.value),car:car.checked,received:prior?.received||{},consumed:prior?.consumed||{},returned:prior?.returned||{},operations,area};if(!prior)await saveOperationWork("manual",record);const index=reports.findIndex(x=>x.id===editingId);if(index>=0)reports[index]=record;else reports.push(record);const rebuilt=manualRebuild(reports);localStorage.setItem(manualKey(),JSON.stringify(rebuilt));if(prior)queueTechnical("manual",rebuilt.find(x=>x.id===record.id));const edited=editingId!==null;resetEdit();showWorkspaceTab(edited?"reports":"warehouse",{crew_type:"manual",destination:record.crew});showSaveFeedback(edited?"تغییرات گزارش دستی ذخیره شد.":"گزارش دستی ثبت شد."); }catch(err){status.textContent=err.message;showSaveFeedback(err.message,true);}finally{save.disabled=false;}};
  if(!canWrite){f.querySelectorAll("input,select,button").forEach(e=>e.disabled=true);f.hidden=true;}else{operation();}root.refreshReports=render;refresh();render();
 }
