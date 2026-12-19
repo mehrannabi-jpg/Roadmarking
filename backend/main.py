@@ -239,6 +239,9 @@ class ContractTask(Base):
 
 Base.metadata.create_all(bind=engine)
 with engine.begin() as connection:
+    if connection.dialect.name == "postgresql":
+        connection.execute(text("SET LOCAL lock_timeout = 3000"))
+        connection.execute(text("SET LOCAL statement_timeout = 15000"))
     for table, field, definition in (
         ("contract_tasks", "due_at", "TIMESTAMP"),
         ("region_projects", "contract_number", "VARCHAR(120)"),
@@ -309,7 +312,7 @@ with engine.begin() as connection:
             index_elements=["crew_type", "destination", "material", "project_code"],
             set_={"quantity": table.c.quantity + quantity},
         ))
-    columns = {column["name"] for column in inspect(engine).get_columns("reports")}
+    columns = {column["name"] for column in inspect(connection).get_columns("reports")}
     if "project_code" not in columns:
         connection.execute(text("ALTER TABLE reports ADD COLUMN project_code VARCHAR(120)"))
     if "client_id" not in columns:
@@ -332,7 +335,7 @@ with engine.begin() as connection:
     }.items():
         if name not in columns:
             connection.execute(text(sql))
-    item_columns = {column["name"] for column in inspect(engine).get_columns("report_items")}
+    item_columns = {column["name"] for column in inspect(connection).get_columns("report_items")}
     for name in ("primer", "lacquer", "glass_beads"):
         if name not in item_columns:
             connection.execute(text(f"ALTER TABLE report_items ADD COLUMN {name} BOOLEAN NOT NULL DEFAULT FALSE"))
