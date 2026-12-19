@@ -172,7 +172,7 @@ function reviewCard(entry){
   ["سواری",yesNo(r.vehicle_passenger)],["نیسان",yesNo(r.vehicle_nissan)]
  ];
  card.append(namedReportTable("مشخصات گزارش",["مشخصات گزارش","مقدار"],[
-  ["شماره گزارش",r.report_no||r.id],["تاریخ",r.date||isoToJalali(r.report_date)],["منطقه",r.region],["کد پروژه",projectCode(r)],["شماره قرارداد",contractNumber(r)||"—"],...basic
+  ["شماره گزارش",r.report_no||r.id],["تاریخ",r.date||isoToJalali(r.report_date)],["منطقه",r.region],["کد پروژه",projectCode(r)],["شماره قرارداد",contractNumber(r)||"—"],...basic,["وضعیت گزارش",r.completion||"—"],["توضیحات",r.crew_notes||"—"]
  ]));
  const stockHeaders=["قلم","موجودی قبلی","دریافتی","مصرف","برگشتی","مانده"];
  if(!entry.deferSignatures){
@@ -259,7 +259,7 @@ function renderTechnical(){
   }catch(error){showSaveFeedback(error.message,true);}
  }]);
  }
- day.append(reportSummary([r.date||isoToJalali(r.report_date),r.crew||r.operator,fa(r.report_no||r.id)+(e.edited?" • ویرایش شده":""),r.region+" | "+projectCode(r)],actions));}list.append(day);}if(!list.children.length)list.textContent="گزارشی موجود نیست.";}search.oninput=draw;sort.onchange=draw;draw();return;}
+ day.append(reportSummary([r.date||isoToJalali(r.report_date),r.crew||r.operator,fa(r.report_no||r.id)+reportMark(r)+(e.edited?" • ویرایش شده":""),r.region+" | "+projectCode(r)],actions));}list.append(day);}if(!list.children.length)list.textContent="گزارشی موجود نیست.";}search.oninput=draw;sort.onchange=draw;draw();return;}
  if(technicalTab==="settings"){renderWageSettings(panel,entries);return;}
  if(technicalTab==="accounting"){renderAccountingWages(panel,approved,u);return;}
  renderWageReport(panel,approved,technicalTab);

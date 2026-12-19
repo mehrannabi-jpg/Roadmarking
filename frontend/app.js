@@ -214,6 +214,7 @@ async function registerAccount(event){
 function logout() {
   peopleDirectory=[];
   document.getElementById("account-panel")?.querySelector("form").reset();
+  axialDrafts.clear();
   axialWarehouseStock=null;
   centralWorkReports=[];
   for(const key of Object.keys(workDrafts))delete workDrafts[key];
@@ -411,15 +412,16 @@ function filteredAxialReports(reports,remoteReports){
 function renderReports(reports,remoteReports=[]){
  const target=document.getElementById("reports");target.replaceChildren();
  const shown=filteredAxialReports(reports,remoteReports);
- for(const r of shown){const no=r.report_no||r.id;const date=isoToJalali(r.report_date);target.append(reportSummary([date,r.operator||r.device_name,fa(no),r.region+" | "+projectCode(r)],[["نمایش / چاپ",()=>printReport(r)],["اکسل",()=>exportFullTechnicalReport({kind:"axial",report:r,work:centralWorkReports.find(item=>item.request_id===r.work_flow)},target)]]));}
+ for(const r of shown){const no=r.report_no||r.id;const date=isoToJalali(r.report_date);target.append(reportSummary([date,r.operator||r.device_name,fa(no)+reportMark(r),r.region+" | "+projectCode(r)],[["نمایش / چاپ",()=>printReport(r)],["اکسل",()=>exportFullTechnicalReport({kind:"axial",report:r,work:centralWorkReports.find(item=>item.request_id===r.work_flow)},target)]]));}
  groupReportRows(target,shown,document.getElementById("axial-sort").value);
  if(!target.children.length)target.textContent="گزارشی یافت نشد.";
 }
 async function exportReportsExcel(selected){
  const all=Array.isArray(selected)?selected:filteredAxialReports(readReports(),remoteReportsCache);if(!all.length){statusEl.textContent="گزارشی برای خروجی گرفتن وجود ندارد.";return;}
  const headers=["شماره گزارش","تاریخ شمسی","دستگاه","منطقه","کد پروژه","شماره قرارداد","اپراتور","کمک‌اپراتور","ناظر","اکیپ خط‌نگهدار","تعداد نیرو","سواری","نیسان"];
+ headers.push("وضعیت گزارش","توضیحات");
  const reportRows=all.map(r=>[r.report_no||r.id,isoToJalali(r.report_date),r.device_name,r.region,projectCode(r),contractNumber(r),
-  r.operator,r.assistant_operator,r.supervisor_name,r.line_maintenance_team,r.line_maintenance_count,yesNo(r.vehicle_passenger),yesNo(r.vehicle_nissan)]);
+  r.operator,r.assistant_operator,r.supervisor_name,r.line_maintenance_team,r.line_maintenance_count,yesNo(r.vehicle_passenger),yesNo(r.vehicle_nissan),r.completion||"",r.crew_notes||""]);
  const stock=["موجودی قبلی","دریافتی","مصرف","مانده"];
  const stockHeaders=["سفید","زرد","تینر"].flatMap(color=>stock.map(label=>label+" "+color));
  const inventory=all.map((r,index)=>[...reportRows[index].slice(0,5),...["white","yellow","thinner"].flatMap(color=>
@@ -465,12 +467,13 @@ const refreshAxialWarehouse=mountWarehouseStock(document.getElementById("axial-w
  axialWarehouseStock=data;
  for(const row of rows.querySelectorAll(".operation-row"))row.dispatchEvent(new Event("warehouse-stock"));
 });
+const axialDrafts=axialDraftEditor();
 document.getElementById("logout").addEventListener("click",logout);
 document.getElementById("operator-form").addEventListener("submit",createOperator);
 form.addEventListener("input",updateTotals);
 ["white-received","yellow-received","white-consumed","yellow-consumed"].forEach(id=>document.getElementById(id).addEventListener("input",updateTotals));
 document.getElementById("add-row").addEventListener("click",addRow);
-document.getElementById("refresh").addEventListener("click",loadReports);
+document.getElementById("refresh").addEventListener("click",()=>{loadReports();axialDrafts.refresh();});
 document.getElementById("axial-project").addEventListener("input",()=>renderReports(readReports(),remoteReportsCache));
 document.getElementById("export-excel").addEventListener("click",exportReportsExcel);
 document.getElementById("go-home").addEventListener("click",()=>{showWorkspaceTab("entry");document.getElementById("report-form").scrollIntoView({behavior:"smooth",block:"start"});});
@@ -491,7 +494,9 @@ form.addEventListener("submit",async event=>{
  submit.disabled=true;
  try{
   validateOperationReport("axial",report);
-  await saveOperationWork("axial",report);
+  Object.assign(report,axialDrafts.fields());
+  await saveOperationWork("axial",report,axialDrafts.reference());
+  axialDrafts.finish();
   report.synced=true;
   reports.push(report);saveReports(reports);
   form.reset();

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import json
 import hashlib
 import hmac
 import os
@@ -155,6 +156,16 @@ class ManualLayout(Base):
     pattern: Mapped[str] = mapped_column(String(120), primary_key=True)
     subpattern: Mapped[str] = mapped_column(String(120), primary_key=True)
     unit: Mapped[str] = mapped_column(String(20))
+
+
+class ReportDraft(Base):
+    __tablename__ = "report_drafts"
+    request_id: Mapped[str] = mapped_column(String(80), primary_key=True)
+    actor_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    crew_type: Mapped[str] = mapped_column(String(10))
+    revision: Mapped[int] = mapped_column(Integer)
+    snapshot: Mapped[dict] = mapped_column(JSON)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 
 class CrewWorkReport(Base):
@@ -1610,7 +1621,59 @@ class WorkItemQuantity(BaseModel):
     quantity: Decimal = Field(gt=0, max_digits=15, decimal_places=6)
 
 
+class DraftInput(BaseModel):
+    crew_type: Literal["manual", "axial"]
+    request_id: str | None = Field(default=None, pattern=r"^draft-[a-f0-9]{32}$")
+    revision: int = Field(default=0, ge=0)
+    snapshot: dict
+
+
+def check_draft_access(user, kind):
+    require_workspace(user, kind)
+    if user.role not in ("admin", "operator", "manager" if kind == "manual" else "supervisor"):
+        raise HTTPException(403, "اجازه ثبت موقت ندارید")
+
+
+def draft_result(row):
+    return dict(request_id=row.request_id, revision=row.revision, snapshot=row.snapshot)
+
+
+@app.get("/api/warehouse/report-drafts")
+def list_drafts(crew_type: Literal["manual", "axial"], user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    check_draft_access(user, crew_type)
+    query = select(ReportDraft).where(ReportDraft.actor_id == user.id,
+        ReportDraft.crew_type == crew_type).order_by(ReportDraft.updated_at.desc())
+    return [draft_result(row) for row in db.scalars(query)]
+
+
+def draft_conditions(user, kind, key, revision):
+    return (ReportDraft.actor_id == user.id, ReportDraft.crew_type == kind,
+            ReportDraft.request_id == key, ReportDraft.revision == revision)
+
+
+@app.post("/api/warehouse/report-drafts")
+def save_draft(payload: DraftInput, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    check_draft_access(user, payload.crew_type)
+    if len(json.dumps(payload.snapshot, ensure_ascii=False).encode()) > 750000:
+        raise HTTPException(413, "حجم گزارش موقت زیاد است")
+    if payload.request_id:
+        result = db.execute(update(ReportDraft).where(*draft_conditions(
+            user, payload.crew_type, payload.request_id, payload.revision)).values(
+                revision=payload.revision + 1, snapshot=payload.snapshot, updated_at=datetime.utcnow()))
+        if result.rowcount != 1:
+            raise HTTPException(409, "پیش‌نویس تغییر کرده یا نهایی شده است. فهرست را تازه کنید.")
+        row = db.get(ReportDraft, payload.request_id)
+    else:
+        row = ReportDraft(request_id="draft-" + secrets.token_hex(16), actor_id=user.id,
+                          crew_type=payload.crew_type, snapshot=payload.snapshot, revision=1)
+        db.add(row)
+    data = draft_result(row)
+    db.commit()
+    return data
+
+
 class WorkReportInput(BaseModel):
+    draft_revision: int | None = Field(default=None, ge=1)
     request_id: str = Field(min_length=1, max_length=80)
     crew_type: Literal["manual", "axial"]
     destination: str = Field(min_length=1, max_length=120)
@@ -1893,6 +1956,17 @@ def create_work_report(payload: WorkReportInput, user: User = Depends(get_curren
         if existing.actor_id != user.id:
             raise HTTPException(409, "شناسه گزارش تکراری است")
         return work_response(db, existing)
+    if payload.request_id.startswith("draft-") or payload.draft_revision is not None:
+        # Participate in the stock transaction. Validation failures restore the draft.
+        result = db.execute(delete(ReportDraft).where(*draft_conditions(
+            user, payload.crew_type, payload.request_id, payload.draft_revision)))
+        if result.rowcount != 1:
+            raise HTTPException(409, "پیش‌نویس تغییر کرده یا نهایی شده است. فهرست را تازه کنید.")
+    if payload.report.get("completion", "") not in ("", "ناقص", "تکمیلی"):
+        raise HTTPException(422, "وضعیت گزارش معتبر نیست")
+    note = payload.report.get("crew_notes", "")
+    if not isinstance(note, str) or len(note) > 4000:
+        raise HTTPException(422, "توضیحات حداکثر ۴۰۰۰ نویسه است")
     report = dict(payload.report)
     report.pop("signatories", None)
     if user.role == "supervisor":

@@ -943,9 +943,10 @@ function paintRatesSheet(reports,defaultKind){
   })
  ]};
 }
-async function saveOperationWork(kind,report){
+async function saveOperationWork(kind,report,reference=null){
  const scope={crew_type:kind,destination:kind==="manual"?report.crew:report.device_name};
  const draft=operationDraft(scope);
+ if(reference)draft.id=reference.request_id;
  if(Object.values(draft.quantities).some(value=>!Number.isFinite(Number(value))||Number(value)<0))throw Error("مقادیر مصرف را بررسی کنید.");
  const consumption=quantityEntries(draft.quantities);
  const data=await warehouseData(scope);
@@ -956,7 +957,7 @@ async function saveOperationWork(kind,report){
  }
  report.paint_rates=paintRateRows(kind,report,data.materials,consumption);
  report.work_flow=draft.id;
- const payload={...scope,request_id:draft.id,report,consumption};
+ const payload={...scope,request_id:draft.id,...reference,report,consumption};
  let result;
  if(LOCAL_DEMO){
   const stored=readDemoWarehouse();

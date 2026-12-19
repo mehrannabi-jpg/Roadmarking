@@ -271,7 +271,7 @@ function renderAssignedReports(){
  const assigned=centralWorkReports.filter(work=>work.crew_type==="manual"&&work.report.supervisor_id===user.id);
  for(const work of assigned){
   const report=work.report;
-  panel.append(reportSummary([report.date,report.crew,report.report_no,report.region],[
+  panel.append(reportSummary([report.date,report.crew,String(report.report_no)+reportMark(report),report.region],[
    ["نمایش",()=>previewManualReport(workReportCard(work))],
    ["چاپ / PDF",()=>previewManualReport(workReportCard(work),true)]
   ]));
@@ -361,6 +361,8 @@ function showWorkspaceTab(tab,warehouseFilter){
  const entry=manual.querySelector(".manual-entry-panel"),reports=manual.querySelector(".manual-reports-panel");
  if(entry)entry.hidden=!manualEntry;if(reports){reports.hidden=!manualReports;if(manualReports)manual.refreshReports?.();}
  if(axialEntry)refreshAxialWarehouse();
+ if(manualReports)manual.refreshDrafts?.();
+ if(axialReports)axialDrafts.refresh();
  adminPanel.hidden=tab!=="admin";if(!adminPanel.hidden)loadUsers();
  const creation=document.getElementById("manual-account-creation");
  const addUser=document.getElementById("open-account-creation");
