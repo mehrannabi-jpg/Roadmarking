@@ -106,18 +106,18 @@ function reportSignatureTable(report){
 }
 function operationReportData(kind,report){
  if(kind==="manual")return {
-  headers:["ردیف","آدرس","الگو","زیرالگو","رنگ","واحد","تعداد","طول هر خط","عرض","ضریب","طول مفید (متر)","سطح (مترمربع)","لاک","گلاسبید","رنگ‌های هاشور"],
+  headers:["ردیف","آدرس","الگو","زیرالگو","رنگ","واحد","تعداد","طول هر خط","عرض","ضریب","طول مفید (متر)","سطح (مترمربع)","لاک","گلاسبید","رنگ‌های هاشور","وضعیت آدرس"],
   rows:(report.operations||[]).flatMap((op,index)=>(op.details||[]).map((d,subindex)=>[
-   op.details.length>1?(index+1)+"."+(subindex+1):index+1,op.address,op.pattern,d.component,d.color,d.unit,d.count,d.length_m,d.width_m,d.factor,d.total_m,d.area_m2,yesNo(d.lacquer),yesNo(d.glass_beads),(op.hatch?.paints||[]).map(p=>p.color).filter(Boolean).join("، ")||"—"
+   op.details.length>1?(index+1)+"."+(subindex+1):index+1,op.address,op.pattern,d.component,d.color,d.unit,d.count,d.length_m,d.width_m,d.factor,d.total_m,d.area_m2,yesNo(d.lacquer),yesNo(d.glass_beads),(op.hatch?.paints||[]).map(p=>p.color).filter(Boolean).join("، ")||"—",(op.completion??report.completion)||"—"
   ])),
   totals:[10,11]
  };
  return {
-  headers:["ردیف","آدرس","روش اجرا","نوع خط","عرض (سانتی‌متر)","فام","طول هر خط","تعداد","طول کل (متر)","قسمت پر","قسمت خالی","طول مفید (متر)","سطح مفید اکستروژن (مترمربع)","قلم مصرفی","پرایمر","لاک","گلاسبید","مختصات ابتدا","مختصات انتها"],
+  headers:["ردیف","آدرس","روش اجرا","نوع خط","عرض (سانتی‌متر)","فام","طول هر خط","تعداد","طول کل (متر)","قسمت پر","قسمت خالی","طول مفید (متر)","سطح مفید اکستروژن (مترمربع)","قلم مصرفی","پرایمر","لاک","گلاسبید","مختصات ابتدا","مختصات انتها","وضعیت آدرس"],
   rows:(report.items||[]).map((item,index)=>{
    const m=axialMarkingMeasure(item);
    return [index+1,item.address,item.pay_method,item.marking_type,item.width_cm,item.color,item.length_m,item.line_count,m.total,m.filled,m.empty,isTransverseExtrusion(item)?"—":m.useful,isTransverseExtrusion(item)?transverseUsefulArea(item):"—",item.material,yesNo(item.primer),yesNo(item.lacquer),yesNo(item.glass_beads),
-    ...["start","end"].map(key=>item[key+"_lat"]!=null&&item[key+"_lon"]!=null?item[key+"_lat"]+", "+item[key+"_lon"]:"—")];
+    ...["start","end"].map(key=>item[key+"_lat"]!=null&&item[key+"_lon"]!=null?item[key+"_lat"]+", "+item[key+"_lon"]:"—"),(item.completion??report.completion)||"—"];
   }),
   totals:[8,11,12]
  };
@@ -131,10 +131,11 @@ function namedReportTable(name,headers,rows,totals=[]){
 }
 function manualSpans(reports,column){
  const spans=[];
+ const statusColumn=column-1+operationReportData("manual",{}).headers.indexOf("وضعیت آدرس");
  let start=0;
  for(const report of reports)for(const op of report.operations||[]){
   const count=op.details?.length||0;
-  if(count>1)spans.push([start,column,count],[start,column+1,count]);
+  if(count>1)spans.push([start,column,count],[start,column+1,count],[start,statusColumn,count]);
   start+=count;
  }
  return spans;
@@ -172,7 +173,7 @@ function reviewCard(entry){
   ["سواری",yesNo(r.vehicle_passenger)],["نیسان",yesNo(r.vehicle_nissan)]
  ];
  card.append(namedReportTable("مشخصات گزارش",["مشخصات گزارش","مقدار"],[
-  ["شماره گزارش",r.report_no||r.id],["تاریخ",r.date||isoToJalali(r.report_date)],["منطقه",r.region],["کد پروژه",projectCode(r)],["شماره قرارداد",contractNumber(r)||"—"],...basic,["وضعیت گزارش",r.completion||"—"],["توضیحات",r.crew_notes||"—"]
+  ["شماره گزارش",r.report_no||r.id],["تاریخ",r.date||isoToJalali(r.report_date)],["منطقه",r.region],["کد پروژه",projectCode(r)],["شماره قرارداد",contractNumber(r)||"—"],...basic,["وضعیت آدرس‌ها",completionSummary(r)||"—"],["توضیحات",r.crew_notes||"—"]
  ]));
  const stockHeaders=["قلم","موجودی قبلی","دریافتی","مصرف","برگشتی","مانده"];
  if(!entry.deferSignatures){
@@ -978,6 +979,7 @@ function editReviewFull(entry,list){
    const row=mEl("fieldset","manual-block");
    row.append(mEl("legend",null,"عملیات "+fa(index+1)));
    field(row,item,"address","آدرس");
+   if(work||manual)row.append(addressMarks(item.completion??report.completion,value=>item.completion=value));
    if(manual){
     const pattern=field(row,item,"pattern","الگو","text",manualPatternOptions());
     pattern.onchange=()=>{

@@ -1,7 +1,32 @@
 "use strict";
 
+const addressStatuses=["ناقص","تکمیلی"];
+function completionSummary(report){
+ const values=(report.operations||report.items||[]).map(row=>row.completion??report.completion);
+ const labels=addressStatuses.filter(label=>values.includes(label));
+ return labels.join("، ")||(!values.length&&addressStatuses.includes(report.completion)?report.completion:"");
+}
 function reportMark(r){
- return ["ناقص","تکمیلی"].includes(r.completion)?" • "+r.completion:"";
+ const summary=completionSummary(r);
+ return summary?" • "+summary:"";
+}
+function addressMarks(initial="",onChange=()=>{}){
+ const box=mEl("div","address-marks");
+ box.setAttribute("role","group");
+ box.setAttribute("aria-label","وضعیت این آدرس");
+ for(const text of addressStatuses){
+  const input=mEl("input","lacquer-check address-status");
+  input.type="checkbox";input.value=text;input.checked=initial===text;
+  input.onchange=()=>{
+   if(input.checked)for(const other of box.querySelectorAll("input"))if(other!==input)other.checked=false;
+   onChange(addressStatus(box));
+  };
+  const label=mEl("label","operation-check");label.append(input,text);box.append(label);
+ }
+ return box;
+}
+function addressStatus(row){
+ return row.querySelector(".address-status:checked")?.value||"";
 }
 
 function readFields(fields){
@@ -19,17 +44,12 @@ function installDrafts({kind,form,save,listBefore,header,destination,date,region
  const manual=kind==="manual";
  const section=mEl("section","draft-editor"),notes=mEl("textarea");
  notes.maxLength=4000;notes.rows=3;notes.placeholder="شرح کار، موارد باقی‌مانده یا علت ناقص بودن گزارش";
- const marks=mEl("div","draft-marks"),choices=["ناقص","تکمیلی"].map(text=>{
-  const input=mEl("input");input.type="checkbox";input.value=text;
-  input.onchange=()=>{if(input.checked)for(const other of choices)if(other!==input)other.checked=false;};
-  marks.append(mLabel(text,input));return input;
- });
- const fields=()=>({completion:choices.find(input=>input.checked)?.value||"",crew_notes:notes.value.trim()});
+ const fields=()=>({crew_notes:notes.value.trim()});
  const notice=mEl("strong","draft-notice"),list=mEl("section","draft-list");
  listBefore.before(list);
  const temporary=mButton("ثبت موقت",persist),cancel=mButton("انصراف از ویرایش",()=>{clear();reset();});
  cancel.hidden=true;
- section.append(notice,mEl("strong",null,"وضعیت گزارش"),marks,mLabel("توضیحات",notes),
+ section.append(notice,mLabel("توضیحات",notes),
   mEl("p","hint","ثبت موقت فقط برای شماست. پس از ثبت نهایی، امکان ویرایش برای اکیپ بسته می‌شود."),temporary,cancel);
  save.before(section);
  let active=null,version=0,dirty=false;
@@ -42,7 +62,7 @@ function installDrafts({kind,form,save,listBefore,header,destination,date,region
  function clear(){
   for(const key of Object.keys(workDrafts))if(JSON.parse(key)[0]===kind)delete workDrafts[key];
   active=null;dirty=false;notice.textContent="";cancel.hidden=true;
-  choices.forEach(c=>c.checked=false);notes.value="";list.replaceChildren();list.hidden=true;version++;
+  notes.value="";list.replaceChildren();list.hidden=true;version++;
  }
  async function persist(){
   if(save.disabled||!currentUser())return;
@@ -71,14 +91,14 @@ function installDrafts({kind,form,save,listBefore,header,destination,date,region
   restoreFields(header,data.header);
   region.updateProject?.();
   notes.value=data.crew_notes||"";
-  choices.forEach(input=>input.checked=input.value===data.completion);
+
   workDrafts[workScopeKey(scope())]={id:row.request_id,quantities:destination.value===data.destination?{...data.quantities}:{}};
   notice.textContent="ویرایش گزارش موقت";cancel.hidden=false;
   tab("entry");form.inert=true;
   try{
    await stock();
    if(active!==row)return;
-   restore(data.operations);dirty=false;
+   restore(data.operations.map(row=>({...row,completion:row.completion??data.completion??""})));dirty=false;
    form.scrollIntoView({block:"start"});
   }catch(error){showSaveFeedback(error.message,true);}
   finally{form.inert=false;}
@@ -108,16 +128,17 @@ function installDrafts({kind,form,save,listBefore,header,destination,date,region
 
 function axialDraftEditor(){
  const header=form.querySelectorAll("input[id],select[id]");
- const controls=row=>row.querySelectorAll("input,select");
+ const controls=row=>row.querySelectorAll("input:not(.address-status),select");
  return installDrafts({kind:"axial",form,save:form.querySelector(".save-report"),header,
   listBefore:document.getElementById("reports"),date:document.getElementById("report-date"),
   destination:document.getElementById("device-name"),region:document.getElementById("region"),stock:refreshAxialWarehouse,
-  capture:()=>Array.from(rows.children,row=>({values:readFields(controls(row)),address:row.querySelector(".address").value,
+  capture:()=>Array.from(rows.children,row=>({completion:addressStatus(row),values:readFields(controls(row)),address:row.querySelector(".address").value,
    gps:[row.dataset.startLat,row.dataset.startLon,row.dataset.endLat,row.dataset.endLon]})),
   restore:items=>{
    rows.replaceChildren();
    for(const item of items){
     addRow();const row=rows.lastElementChild;
+    for(const input of row.querySelectorAll(".address-status"))input.checked=input.value===item.completion;
     restoreFields(controls(row),item.values);
     for(const selector of [".pay-method",".line-color",".marking-type"])row.querySelector(selector).dispatchEvent(new Event("change"));
     restoreFields(controls(row),item.values);

@@ -517,11 +517,10 @@ button:focus-visible, summary:focus-visible, select:focus-visible, input:focus-v
 
 .draft-editor,.draft-list{margin:1rem 0;padding:1rem;border:1px solid #c4d6e5;border-radius:16px;background:#f6fafc;color:#16364c}
 .draft-editor textarea{display:block;width:100%;margin:.5rem 0;padding:.75rem;font:inherit;border:1px solid #aebfce;border-radius:10px;resize:vertical;box-sizing:border-box}
-.draft-marks{display:flex;gap:.65rem;margin:.75rem 0;flex-wrap:wrap}
-.draft-marks label{display:flex;align-items:center;gap:.6rem;flex-direction:row-reverse;background:#fff;border:1px solid #bed1dd;border-radius:10px;padding:.6rem 1rem;cursor:pointer}
-.draft-marks input{width:20px;height:20px;min-height:0;margin:0;accent-color:#08624e}
-.draft-marks label:has(:checked){background:#e2f5ee;border-color:#08705b}
-.draft-marks label:first-child:has(:checked){background:#fff0d6;border-color:#d38511}
+.address-marks{display:flex;gap:1rem;align-self:end;align-items:center;flex-wrap:wrap;grid-column:1/-1}
+.address-marks label.operation-check{display:flex;flex-direction:row;align-items:center;gap:.45rem;min-height:44px;cursor:pointer;margin:0}
+.address-marks input.address-status{width:20px;height:20px;min-height:0;margin:0;accent-color:#08705b}
+.address-marks label:first-child input{accent-color:#b65a0c}
 .draft-card{padding:1rem;margin:.6rem 0;background:white;border-radius:12px;border-inline-start:4px solid #e6942e;overflow-wrap:anywhere}
 .draft-card p{white-space:pre-wrap;max-height:6em;overflow:auto}
 .draft-notice:not(:empty){display:block;color:#874800;margin-bottom:1rem}

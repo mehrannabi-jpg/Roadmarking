@@ -245,6 +245,7 @@ function addRow() {
   fragment.querySelector(".remove-row").addEventListener("click", event => { event.currentTarget.closest(".operation-row").remove(); updateTotals(); });
   fragment.querySelectorAll(".gps-button").forEach(button=>button.addEventListener("click",()=>chooseMapPoint(button.closest(".operation-row"),button.dataset.gps)));
   const operation = fragment.querySelector(".operation-row");
+  operation.querySelector(".address").closest("label").after(addressMarks());
   configureAxialMaterials(operation);
   const type = fragment.querySelector(".marking-type");
   const method=operation.querySelector(".pay-method"),width=operation.querySelector(".extrusion-width"),
@@ -289,7 +290,7 @@ function collectRows() {
     const empty = continuous ? 0 : number(".empty-parts", row);
     const ratio = filled + empty > 0 ? filled / (filled + empty) : 0;
     return {
-      address: row.querySelector(".address").value.trim(),
+      address: row.querySelector(".address").value.trim(), completion:addressStatus(row),
       start_lat: row.dataset.startLat?Number(row.dataset.startLat):null, start_lon: row.dataset.startLon?Number(row.dataset.startLon):null,
       end_lat: row.dataset.endLat?Number(row.dataset.endLat):null, end_lon: row.dataset.endLon?Number(row.dataset.endLon):null,
       width_cm: extrusion?Math.round(number(".extrusion-width",row)*100):Number(row.querySelector(".width-cm").value),
@@ -419,9 +420,9 @@ function renderReports(reports,remoteReports=[]){
 async function exportReportsExcel(selected){
  const all=Array.isArray(selected)?selected:filteredAxialReports(readReports(),remoteReportsCache);if(!all.length){statusEl.textContent="گزارشی برای خروجی گرفتن وجود ندارد.";return;}
  const headers=["شماره گزارش","تاریخ شمسی","دستگاه","منطقه","کد پروژه","شماره قرارداد","اپراتور","کمک‌اپراتور","ناظر","اکیپ خط‌نگهدار","تعداد نیرو","سواری","نیسان"];
- headers.push("وضعیت گزارش","توضیحات");
+ headers.push("وضعیت آدرس‌ها","توضیحات");
  const reportRows=all.map(r=>[r.report_no||r.id,isoToJalali(r.report_date),r.device_name,r.region,projectCode(r),contractNumber(r),
-  r.operator,r.assistant_operator,r.supervisor_name,r.line_maintenance_team,r.line_maintenance_count,yesNo(r.vehicle_passenger),yesNo(r.vehicle_nissan),r.completion||"",r.crew_notes||""]);
+  r.operator,r.assistant_operator,r.supervisor_name,r.line_maintenance_team,r.line_maintenance_count,yesNo(r.vehicle_passenger),yesNo(r.vehicle_nissan),completionSummary(r),r.crew_notes||""]);
  const stock=["موجودی قبلی","دریافتی","مصرف","مانده"];
  const stockHeaders=["سفید","زرد","تینر"].flatMap(color=>stock.map(label=>label+" "+color));
  const inventory=all.map((r,index)=>[...reportRows[index].slice(0,5),...["white","yellow","thinner"].flatMap(color=>
